@@ -6,7 +6,7 @@
    2.85 GB unpacked). Plain files are read positionally from the package; a packed one is unpacked into memory when it
    is opened and kept while any handle has it open, and the most recent ones (up to 128 MiB) stay after that.
 
-   Paths are matched exactly, as the console's own romfs does (case-sensitive). */
+   Paths are matched exactly, as the console's own romfs does (case-sensitive); a run of slashes is one. */
 #define _GNU_SOURCE
 #include "nup_romfs.h"
 
@@ -149,6 +149,19 @@ int64_t nup_romfs_find(const char *path, int *is_dir, uint64_t *size) {
     while (*rel == '/') rel++;
     size_t n = strlen(rel);
     while (n && rel[n - 1] == '/') n--;
+    /* (a run of slashes is one, as on a file system: the game asks for its dubbed lines as Voice/Resource//Stream/<file>,
+       and matched letter by letter every one of them was not found on the console, where the PC's file system finds
+       them: a line went silent after the second of sound its .bars file holds) */
+    char clean[sizeof path_buf];
+    int runs = 0;
+    for (size_t i = 1; i < n && !runs; i++) runs = rel[i] == '/' && rel[i - 1] == '/';
+    if (runs) {
+        if (n >= sizeof clean) return -1;
+        size_t m = 0;
+        for (size_t i = 0; i < n; i++)
+            if (rel[i] != '/' || rel[i - 1] != '/') clean[m++] = rel[i];
+        rel = clean, n = m;
+    }
     uint32_t node;
     if (!n) {
         node = romfs_dir;
