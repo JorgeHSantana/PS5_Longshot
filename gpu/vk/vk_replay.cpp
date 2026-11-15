@@ -2131,12 +2131,18 @@ void record_segment(VkCommandBuffer& cmd, const Segment& g) {
 /// lines, and the queue went with the process), written to stderr and the process ended (exit code 3). For a parallel
 /// replay's init command buffer that could not be ended: images already made and published lost their first layout
 /// change, and any later submission may use them
+#ifdef __PROSPERO__
+extern "C" void hos_ps5_fatal_note(const char* why);
+#endif
 [[noreturn]] void replay_fatal(const char* why) {
     // The host's crash/freeze records read this prefix (host/hos_report_prefixes.h); keep it stable.
     logf("vk: FATAL: %s", why);
     if (host && host->log_flush) host->log_flush();
     std::fprintf(stderr, "vk: FATAL: %s\n", why);
     std::fflush(stderr);
+#ifdef __PROSPERO__
+    hos_ps5_fatal_note(why);   // (PS5: standard error is a pipe the exit outruns; the reason and the memory left, to klog)
+#endif
     std::_Exit(3);
 }
 std::recursive_mutex par_mu;
