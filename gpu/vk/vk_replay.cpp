@@ -4492,6 +4492,34 @@ void do_present(const nvn_tex* t, const int crop[4]) {
                 }
             }
         }
+        {   // (diagnostics) RX_VK_MEMDUMP=<gpu address>:<bytes>[,...] (hex) with RX_VK_MEMDUMP_AT=<present>[:<how many>]: those
+            // ranges of the game's memory as it holds them at those presents, written to RX_VK_SHOTS as
+            // mem_<present>_<address>.bin: the buffers of OoT's two culling sets, to be compared off the console
+            static const char* e = getenv("RX_VK_MEMDUMP");
+            static const char* at = getenv("RX_VK_MEMDUMP_AT");
+            if (e && at && shots) {
+                static const int64_t from = atoll(at), count = strchr(at, ':') ? atoll(strchr(at, ':') + 1) : 1;
+                if (presents >= from && presents < from + count) {
+                    int files = 0;
+                    uint64_t bytes = 0;
+                    for (const char* q = e; *q;) {
+                        char* end;
+                        const uint64_t a = strtoull(q, &end, 16);
+                        if (end == q || *end != ':') break;
+                        q = end + 1;
+                        const uint64_t n = std::min<uint64_t>(strtoull(q, &end, 16), 8ull << 20);
+                        q = *end ? end + 1 : end;
+                        std::vector<uint8_t> buf((size_t)n);
+                        const bool ok = host->gpu_read(a, buf.data(), n);
+                        char path[512];
+                        snprintf(path, sizeof path, "%s/mem_%lld_%llx%s.bin", shots, (long long)presents, (unsigned long long)a, ok ? "" : "_unreadable");
+                        if (FILE* f = fopen(path, "wb")) fwrite(buf.data(), 1, buf.size(), f), fclose(f), files++, bytes += n;
+                    }
+                    logf("vk: memory dump at present %lld (texture frame %llu): %d ranges, %llu bytes", (long long)presents,
+                         (unsigned long long)texture_frame_no(), files, (unsigned long long)bytes);
+                }
+            }
+        }
         {   // (PS5_Hookshot, diagnostics) RX_VK_POKE=<gpu address>[,...] (hex): at each present the GPU writes the present's number
             // at each of those addresses (a fill of 4 bytes in the frame's last recording): with RX_VK_PEEK on the same addresses,
             // whether what the GPU writes into the game's memory there arrives

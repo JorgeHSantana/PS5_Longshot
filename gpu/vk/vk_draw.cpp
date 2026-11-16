@@ -3993,6 +3993,19 @@ void build_descriptors(const NvnState& s, const Program& p) {
                              (unsigned long long)ptr, ok2 ? "" : "(unreadable) ", q[0], q[1], q[2], q[3], q[4], q[5]);
                     }
                 }
+                {   // (diagnostics) RX_VK_BIND_LOG_AT=<from>:<to>: every storage buffer binding of the compute programs in those
+                    // frames, as the descriptor takes it (RX_VK_BIND_LOG_ALL=1: the draws' too), 8000 lines
+                    static const char* at = getenv("RX_VK_BIND_LOG_AT");
+                    static const uint64_t at_from = at ? strtoull(at, nullptr, 10) : 0,
+                                          at_to = at && strchr(at, ':') ? strtoull(strchr(at, ':') + 1, nullptr, 10) : 0;
+                    static const bool all = getenv("RX_VK_BIND_LOG_ALL") != nullptr;
+                    static std::atomic<int> told{0};
+                    if (at && (all || ns == 5) && texture_frame_no() >= at_from && texture_frame_no() <= at_to && told++ < 8000)
+                        logf("vk: bind frame %llu prog %016llx st %d sb%u c%u+%#x%s%s addr %#llx size %#llx base %#llx n %#llx %s",
+                             (unsigned long long)texture_frame_no(), (unsigned long long)p.key, ns, k, (unsigned)d.cbuf_index, off,
+                             d.is_written ? " W" : "", bare ? " bare" : "", (unsigned long long)addr, (unsigned long long)size,
+                             (unsigned long long)base, (unsigned long long)n, b ? "ok" : "NOT");
+                }
                 if (addr && plausible && !b) {   // (a storage buffer that could not be bound: the program reads zeros from it)
                     static std::atomic<int> unbound{0};
                     if (unbound++ < 40)
@@ -10133,6 +10146,9 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
             logf("vk: cs frame %llu prog %016llx grid %ux%ux%u%s ssbo0 %#llx ssbo3 %#llx", (unsigned long long)texture_frame_no(),
                  (unsigned long long)cp->key, s.grid[0], s.grid[1], s.grid[2], indirect ? " (indirect)" : "",
                  (unsigned long long)s.ssbo[5][0].addr, (unsigned long long)s.ssbo[5][3].addr);
+        if (at && cp && indirect && texture_frame_no() >= at_from && texture_frame_no() <= at_to)   // (diagnostics: where an indirect dispatch's counts are)
+            logf("vk: cs frame %llu prog %016llx indirect args at %#llx", (unsigned long long)texture_frame_no(),
+                 (unsigned long long)cp->key, (unsigned long long)indirect);
         if (want && cp && cp->key == want && told++ < 200)
             logf("vk: prog %016llx frame %llu grid %ux%ux%u%s ready %d failed %d ssbo %#llx %#llx %#llx %#llx %#llx", (unsigned long long)want,
                  (unsigned long long)texture_frame_no(), s.grid[0], s.grid[1], s.grid[2], indirect ? " (indirect)" : "",
