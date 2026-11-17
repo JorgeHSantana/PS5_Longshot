@@ -31,7 +31,23 @@ static_assert(wants_network(kLossless, false), "no Lossless.dll: the network's f
 static_assert(level_next(0, 1024, 1024) == 0 && level_next(0, 1023, 1024) == 1, "down to the light one under the line");
 static_assert(level_next(1, 512, 1024) == 1 && level_next(1, 511, 1024) == 2, "down to none under half the line");
 static_assert(level_next(0, 100, 1024) == 2, "very short at once: none, not a step at a time");
-static_assert(level_next(2, 1023, 1024) == 2 && level_next(2, 1024, 1024) == 1, "up from none at the line, to the light one");
+static_assert(level_next(2, 1535, 1024) == 2 && level_next(2, 1536, 1024) == 1, "up from none at one and a half times the line");
+constexpr int held(int level, unsigned long long room, int times) {
+    int ups = 0;
+    for (int i = 0; i < times; i++) level = level_held(level, room, 1024, &ups);
+    return level;
+}
+static_assert(held(2, 4000, kUpHold - 1) == 2 && held(2, 4000, kUpHold) == 1, "a step up only once asked kUpHold times running");
+static_assert(held(0, 100, 1) == 2, "a step down at once");
+constexpr int swing() {   // (Hyrule Castle: the free memory between 460 and 1130 MiB every few askings)
+    int level = 2, ups = 0, changes = 0;
+    for (int i = 0; i < 200; i++) {
+        const int n = level_held(level, i % 6 < 3 ? 1130 : 460, 1024, &ups);
+        changes += n != level, level = n;
+    }
+    return changes;
+}
+static_assert(swing() == 0, "memory going up and down does not turn the frames on and off");
 static_assert(level_next(2, 9999, 1024) == 1, "up a step at a time");
 static_assert(level_next(1, 2047, 1024) == 1 && level_next(1, 2048, 1024) == 0, "up to the row's generator at twice the line");
 // (no going back and forth: what a step up takes again leaves it above the line it would go down at)
@@ -59,7 +75,7 @@ def main():
         ("&opts.framegen_by, fg_by::kLeast, fg_by::kMost, 1" in menu, "the menu's row is not the console's values"),
         ('"Fill to %d fps"' in menu and '"%dx (game at %d fps)"' in menu,
          "the console's Frame generation values do not say what they do to the game's rate"),
-        ("fg_by::level_next(level, room, line)" in framegen, "frame generation does not step down by the memory left"),
+        ("fg_by::level_held(level, room, line, &ups)" in framegen, "frame generation does not step down by the memory left"),
         ("release_when_off()" in framegen, "frame generation off keeps its images"),
         ("atoi(eq + 1) < fg_by::kLeast) opts.framegen_by = fg_by::kDefault" in menu,
          "a file's Auto is not the network's on the console"),

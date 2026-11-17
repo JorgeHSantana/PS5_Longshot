@@ -978,7 +978,8 @@ static void memory_level_tick() {
         else if (t >= cycle_next) cycle_next = t + cycle, next = (level + 1) % 3, room = hos_ps5_direct_room();
     } else if (asked++ % 120 == 0) {
         room = hos_ps5_direct_room();
-        next = fg_by::level_next(level, room, line);
+        static int ups = 0;
+        next = fg_by::level_held(level, room, line, &ups);
     }
     if (next == level) return;
     static const char* const names[] = {"the row's generator", "the built-in one, memory is short", "off, memory is very short"};
