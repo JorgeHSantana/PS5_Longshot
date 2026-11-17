@@ -15,7 +15,11 @@ struct Options {
 #else
     int framegen = 0;
 #endif
+#ifdef __PROSPERO__
+    int framegen_by = 2;  // (fg_by::kDefault: PS5_MihawkGen's network)
+#else
     int framegen_by = 0;
+#endif
                           // (longshot) who makes them at 2x and up: 0 Auto (NVIDIA DLSS Frame Generation where it runs, else the
                           // renderer's own), 1 the renderer's own (vk_framegen.cpp; vk_dlss.cpp dlss_fg_wanted); PS5: 2
                           // PS5_MihawkGen's network, 3 Lossless Scaling's (fg_by.h)

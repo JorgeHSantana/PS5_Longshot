@@ -1072,7 +1072,8 @@ const char* hn_framegen(int v, int variant) {
     if (v >= 2) {
         static char h[9][160];
         v = std::min(v, 8);
-        return snprintf(h[v], sizeof h[v], "The game is held at %d fps at most, with %d made between each two of its frames: more input delay.", console_hz() / v, v - 1), h[v];
+        if (v == 2) return snprintf(h[v], sizeof h[v], "The game is held at %d fps at most, with one made frame between each two of its own: more input delay.", console_hz() / v), h[v];
+        return snprintf(h[v], sizeof h[v], "The game is held at %d fps at most, with %d made frames between each two of its own: more input delay.", console_hz() / v, v - 1), h[v];
     }
 #endif
     // (2x: by AMD FSR 3.1 where it runs, from the scene's depth and motion: vk_framegen.cpp. Variant 1 is that text)
@@ -1142,8 +1143,8 @@ const char* hn_framegen_by(int v, int variant) {
     static const char* const ps5[] = {
         "PS5_MihawkGen's network while the console has memory to spare; the built-in one, the lightest, when it is short.",
         "The renderer's own: made from the finished picture alone.",
-        "PS5_MihawkGen's trained network, from the finished picture: 2x, 3x and Auto. Above 3x the built-in one makes the frames.",
-        "Lossless Scaling's frame generation, with the shaders of your own Lossless.dll: 2x to 4x and Auto.",
+        "PS5_MihawkGen's trained network, from the finished picture. Above 3x the built-in one makes the frames.",
+        "Lossless Scaling's frame generation, with the shaders of your own Lossless.dll. Above 4x the built-in one makes the frames.",
     };
     static const char* const missing[] = {
         nullptr, nullptr,
@@ -1152,8 +1153,9 @@ const char* hn_framegen_by(int v, int variant) {
     };
     v = std::clamp(v, 0, (int)fg_by::kMost);
     if (variant == 0) return ps5[v];
-    if (variant > 0) return variant == 1 ? missing[v] : nullptr;
-    return missing[v] && opts.framegen >= 1 && framegen_by_missing() ? missing[v] : ps5[v];
+    if (variant > 0) return !missing[v] ? nullptr : variant == 1 ? missing[v] : variant == 2 ? "The console's memory is short: the built-in one makes the frames until there is memory to spare again." : nullptr;
+    if (!missing[v] || opts.framegen < 1) return ps5[v];
+    return framegen_by_short() ? "The console's memory is short: the built-in one makes the frames until there is memory to spare again." : framegen_by_missing() ? missing[v] : ps5[v];
 #endif
     static const char* const t[] = {
         "NVIDIA DLSS Frame Generation where it runs (RTX 40 and newer, with the Upscaler's depth and motion), else the "
@@ -1448,7 +1450,7 @@ Row rows[] = {
      "Makes frames between the game's own, for smoother motion, at a little input delay. Fast motion or camera cuts can "
      "show artifacts.", hn_framegen, false, true},
     {TAB_GRAPHICS, "Frame generation by", &opts.framegen_by, fg_by::kLeast, fg_by::kMost, 1, tx_framegen_by,
-#ifdef __PROSPERO__   // (Auto by the memory left, the built-in one, PS5_MihawkGen's network, Lossless Scaling's: fg_by.h)
+#ifdef __PROSPERO__   // (the built-in one, PS5_MihawkGen's network, Lossless Scaling's; no Auto there: fg_by.h)
      "Who makes the frames. Lossless Scaling's needs your own Lossless.dll in the game's lossless folder. Changes at once.", hn_framegen_by, false, true},
 #else
      "Who makes the frames at 2x and up. NVIDIA DLSS Frame Generation needs a temporal Upscaler (DLSS, DLAA or FSR) for "

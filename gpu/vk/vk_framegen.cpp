@@ -585,6 +585,7 @@ void drop_size() {
     fg.recorded = nullptr;
 }
 
+bool by_short = false;   // (PS5: memory is short, the renderer's own in place of the row's generator; the menu reads it)
 bool ensure_size(VkCommandBuffer cmd, uint32_t w, uint32_t h) {
     // (PS5: the Frame generation by row too. Its generators are made for the one the row names and let go with the rest
     // below, so a change of the row frees the other's images: never PS5_MihawkGen's network and Lossless Scaling's chain
@@ -601,23 +602,23 @@ bool ensure_size(VkCommandBuffer cmd, uint32_t w, uint32_t h) {
     }
     int by = std::clamp(opts.framegen_by, 0, (int)fg_by::kMost);
 #ifdef __PROSPERO__
-    // (Auto: PS5_MihawkGen's network while the console has memory to spare, the renderer's own, which holds no images of
-    // its own, when it is short: fg_by::auto_short, asked every 60 presents. The line is the textures' reserve
-    // (vk_texture.cpp ps5_tex_reserve); RX_VK_FG_AUTO_ROOM_MB=<n> is another, for a test)
-    if (by == fg_by::kAuto) {
+    // (the console's memory short: the renderer's own, which holds no images of its own, in place of the network or the
+    // chain, whichever the row names, until there is memory to spare again: fg_by::auto_short, asked every 60 presents.
+    // The line is the textures' reserve (vk_texture.cpp ps5_tex_reserve); RX_VK_FG_AUTO_ROOM_MB=<n> is another, for a test)
+    if (by != fg_by::kBuiltIn) {
         static const uint64_t line =
             getenv("RX_VK_FG_AUTO_ROOM_MB") ? (uint64_t)atoll(getenv("RX_VK_FG_AUTO_ROOM_MB")) << 20 : ps5_tex_reserve();
-        static bool short_now = false;
         static int asked = 0;
         if (asked++ % 60 == 0) {
             const uint64_t room = hos_ps5_direct_room();
-            const bool s = fg_by::auto_short(short_now, room, line);
-            if (s != short_now)
-                logf("vk: frame interpolation by: Auto: %s (%llu MiB of memory free)",
-                     s ? "the built-in one, memory is short" : "the network again", (unsigned long long)(room >> 20));
-            short_now = s;
+            const bool s = fg_by::auto_short(by_short, room, line);
+            if (s != by_short)
+                logf("vk: frame interpolation by: %s (%llu MiB of memory free)",
+                     s ? "memory is short, the built-in one for now" : "memory to spare again, the row's generator",
+                     (unsigned long long)(room >> 20));
+            by_short = s;
         }
-        if (short_now) by = fg_by::kBuiltIn;
+        if (by_short) by = fg_by::kBuiltIn;
     }
 #endif
 #else
@@ -950,6 +951,8 @@ FgMaker framegen_maker() {
         if (const int c = maker_count[(int)m].load(std::memory_order_relaxed); c > most) most = c, best = m;
     return best;
 }
+
+bool framegen_by_short() { return by_short; }
 
 bool framegen_by_missing() {   // (the menu's thread: a flag and a pointer the replay thread sets, read as they are)
 #ifdef LONGSHOT_LSFG

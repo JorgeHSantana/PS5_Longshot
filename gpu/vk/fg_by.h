@@ -4,11 +4,11 @@
 
 namespace mkwvk::fg_by {
 
-// (the row's values, the options file's frame_generation_by. 0 and 1 are the PC's two; the console adds its own, and
-// its Auto chooses by the memory left: auto_short)
+// (the row's values, the options file's frame_generation_by. 0 and 1 are the PC's two. The console adds its own and its
+// row has no Auto: beside the Frame generation row's a player read the two as one. A file's 0 is kDefault there)
 enum : int { kAuto = 0, kBuiltIn = 1, kMihawk = 2, kLossless = 3 };
 #ifdef __PROSPERO__
-inline constexpr int kLeast = kAuto, kMost = kLossless, kDefault = kAuto;
+inline constexpr int kLeast = kBuiltIn, kMost = kLossless, kDefault = kMihawk;
 #else
 inline constexpr int kLeast = kAuto, kMost = kBuiltIn, kDefault = kAuto;
 #endif
@@ -27,8 +27,8 @@ constexpr bool wants_network(int by, bool lossless_there) {
     return by == kAuto || by == kMihawk || (by == kLossless && !lossless_there);
 }
 
-/// Auto on the console: the network while memory is to spare, the renderer's own (it holds no images of its own) when it
-/// is short. was: as it was; room: the console's free memory; line: what is kept for the game (the textures' reserve).
+/// The console's two generators while memory is to spare, the renderer's own (it holds no images of its own) when it
+/// is short, whichever the row names. was: as it was; room: the console's free memory; line: what is kept for the game (the textures' reserve).
 /// Short under the line and to spare again only at twice it, so it does not go back and forth at the line
 constexpr bool auto_short(bool was, unsigned long long room, unsigned long long line) {
     return was ? room < line * 2 : room < line;
