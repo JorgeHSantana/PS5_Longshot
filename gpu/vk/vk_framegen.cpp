@@ -432,7 +432,8 @@ bool neural_frames(VkCommandBuffer cmd, int set, int prev, int cur, int n, const
 #ifdef LONGSHOT_LSFG
 // (PS5) Lossless Scaling's frame generation (LSFG), from the player's own Lossless.dll: gpu/vk/lsfg, PS5SX2's port of the Eden
 // emulator's (PROVENANCE.md). Its chain takes every frame of the game in order and, from the third since a reset, makes the frame
-// halfway between the last two: the made frame of 2x, in place of PS5_MihawkGen's and of the block matching below.
+// between the last two at 1/4, 1/3, 1/2, 2/3 or 3/4 of the way: the made frames of 2x to 4x, and Auto's at the nearest of
+// those, in place of PS5_MihawkGen's and of the block matching below.
 // RX_VK_LSFG=1: on (off by default). RX_VK_LSFG_DIR=<folder>: where Lossless.dll is (default /app0/lossless, then
 // /data/prosperoeden/user/lossless, where ProsperoEden keeps the player's). RX_VK_LSFG_FLOW=<0.25 to 1>: the optical flow's
 // share of the frame's size (default 0.5 above 1920x1080, else 1).
@@ -441,6 +442,7 @@ struct Lsfg {
     bool tried = false;
     lsfg::ShaderModules modules;
     uint64_t fed = 0, made = 0, taken = 0;
+    double off = 0;   // (how far the made frames' moments were from the ones asked, summed)
 } lsfgen;
 
 void lsfg_drop() {   // (with drop_size: the device is idle)
@@ -519,21 +521,24 @@ bool lsfg_feed(VkCommandBuffer cmd, int cur, bool blend) {
                         {fg.w, fg.h, 1}};
     vkCmdCopyImage(cmd, fg.frames[cur].image, VK_IMAGE_LAYOUT_GENERAL, in, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
     full_barrier(cmd);
-    const bool made = lsfgen.be->Record(cmd);
+    const bool made = lsfgen.be->RecordShared(cmd);   // (the frames themselves: lsfg_take, each at its moment)
     note_work();   // (the chain's dispatches are not counted: the barriers after them are not left out)
     full_barrier(cmd);
     lsfgen.fed++;
-    lsfgen.made += made;
     if (lsfgen.fed % 600 == 0) {
-        logf("vk: LSFG: %llu frames made and %llu shown in the last 600 of the game's", (unsigned long long)lsfgen.made,
-             (unsigned long long)lsfgen.taken);
-        lsfgen.made = lsfgen.taken = 0;
+        logf("vk: LSFG: %llu frames made in the last 600 of the game's, %.3f of a frame from their moments on average",
+             (unsigned long long)lsfgen.taken, lsfgen.taken ? lsfgen.off / (double)lsfgen.taken : 0.0);
+        lsfgen.taken = 0, lsfgen.off = 0;
     }
     return made;
 }
 
-/// The chain's output (after lsfg_feed said true) into a set's frame, w x h R8G8B8A8 in GENERAL
-void lsfg_take(VkCommandBuffer cmd, VkImage out) {
+/// The frame at t of the way between the last two (after lsfg_feed said true; the chain's nearest moment) into a set's
+/// frame, w x h R8G8B8A8 in GENERAL
+void lsfg_take(VkCommandBuffer cmd, VkImage out, float t) {
+    lsfgen.off += std::fabs(lsfgen.be->RecordGeneration(cmd, t) - t);
+    note_work();
+    full_barrier(cmd);
     const VkImageCopy c{{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0},
                         {fg.w, fg.h, 1}};
     vkCmdCopyImage(cmd, lsfgen.be->OutputImage(), VK_IMAGE_LAYOUT_GENERAL, out, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
@@ -1166,8 +1171,10 @@ bool framegen_record(VkCommandBuffer cmd, VkImageView src, uint32_t sw, uint32_t
         fg.game_ns = fg.game_ns ? (fg.game_ns * 7 + (now - fg.last_at)) / 8 : now - fg.last_at;
     fg.last_at = now;
     OutSet* set;
+    bool waited = false;   // (the game had to wait for a set: the screen is behind the game)
     {
         std::unique_lock lk(fg.mu);
+        const int64_t wait_from = now_ns();
         // (PS5) RX_VK_FRAMEGEN_SETS=<1 to 3>: how many sets may be on their way to the screen at once (default 3, all of
         // them). A game that makes frames faster than the display takes them keeps every set full, and each full set ahead
         // of a frame is a game frame of delay: 122 ms from a frame handed over to its present with 3 sets at 30 fps (the
@@ -1176,6 +1183,7 @@ bool framegen_record(VkCommandBuffer cmd, VkImageView src, uint32_t sw, uint32_t
         fg.cv.wait(lk, [] {
             return !fg.sets[fg.next_set].busy && (int)fg.sets[0].busy + (int)fg.sets[1].busy + (int)fg.sets[2].busy < most_sets;
         });
+        waited = now_ns() - wait_from > 2000000;
         set = &fg.sets[fg.next_set];
         set->busy = true;
         fg.next_set = (fg.next_set + 1) % 3;
@@ -1211,6 +1219,17 @@ bool framegen_record(VkCommandBuffer cmd, VkImageView src, uint32_t sw, uint32_t
         } else {   // (nothing to blend from: the game's frame, and the timeline starts at it)
             n = 1, t[0] = 1.0f, at[0] = now, fg.slot_next = now + period;
         }
+        // (PS5) Auto held the game at half the display's rate for good: once the game waits for a set, its frames come a
+        // refresh further apart, each interval then holds two refreshes, and two frames a set is all the display takes, so
+        // the queue never empties (30 fps on a 60 Hz screen from a game that makes 44). A set the game waited for is the
+        // game's frame alone, shown now: the queue drains and the game runs at its own rate. RX_VK_FRAMEGEN_CATCHUP=0: off
+        static const bool catchup = !getenv("RX_VK_FRAMEGEN_CATCHUP") || atoi(getenv("RX_VK_FRAMEGEN_CATCHUP")) != 0;
+        static int alone = 0, sets_seen = 0;
+        if (catchup && waited && blend) n = 1, t[0] = 1.0f, at[0] = now_ns(), fg.slot_next = at[0] + period, alone++;
+        if (++sets_seen == 600) {
+            logf("vk: frame interpolation: Auto: %d of the last 600 sets were the game's frame alone (the screen was behind)", alone);
+            alone = sets_seen = 0;
+        }
         bool flow = false, neural_made = false;
 #ifdef HOOKSHOT_MIHAWKGEN
         if (blend) {   // (PS5_MihawkGen's network makes them where it can: neural_frames)
@@ -1220,9 +1239,9 @@ bool framegen_record(VkCommandBuffer cmd, VkImageView src, uint32_t sw, uint32_t
             for (int k = 0; k < n; k++)
                 if (t[k] <= 0.999f) nt[made] = t[k], out[made++] = set->frame[k].view;
 #ifdef LONGSHOT_LSFG
-            if (lsfg_mid && made == 1 && nt[0] > 0.35f && nt[0] < 0.65f) {   // (the one frame between, near the middle)
+            if (lsfg_mid && made >= 1) {   // (each at the chain's moment nearest to its own)
                 for (int k = 0; k < n; k++)
-                    if (t[k] <= 0.999f) lsfg_take(cmd, set->frame[k].image);
+                    if (t[k] <= 0.999f) lsfg_take(cmd, set->frame[k].image, t[k]);
                 neural_made = true;
             } else
 #endif
@@ -1279,7 +1298,10 @@ bool framegen_record(VkCommandBuffer cmd, VkImageView src, uint32_t sw, uint32_t
         VkImageView out[kMaxMult];
         for (int k = 1; k < m; k++) nt[k - 1] = (float)k / (float)m, out[k - 1] = set->frame[k - 1].view;
 #ifdef LONGSHOT_LSFG
-        if (lsfg_mid && m == 2) lsfg_take(cmd, set->frame[0].image), set->made = 1, neural_made = true;   // (2x: the midpoint)
+        if (lsfg_mid && m <= 4) {   // (2x to 4x: the chain's own moments)
+            for (int k = 1; k < m; k++) lsfg_take(cmd, set->frame[k - 1].image, (float)k / (float)m);
+            set->made = m - 1, neural_made = true;
+        }
         else
 #endif
         if (neural_frames(cmd, (int)(set - fg.sets), prev, cur, m - 1, nt, out)) set->made = m - 1, neural_made = true;

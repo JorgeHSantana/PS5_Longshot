@@ -6,5 +6,6 @@ SPDX lines kept). PS5SX2's is the Eden emulator's (git.eden-emu.dev, 67bada77f8a
 
 Nothing of Lossless Scaling is here: its compute shaders are read at run time from the player's own `Lossless.dll`.
 
-Changed here: `lsfg_vk.h` takes Vulkan from Longshot's loader (`../vk_loader.h`) under `LONGSHOT_LSFG`. Nothing else.
+Changed here: `lsfg_vk.h` takes Vulkan from Longshot's loader (`../vk_loader.h`) under `LONGSHOT_LSFG`. `lsfg_backend.h/.cpp`: `RecordShared` and `RecordGeneration` (a frame at the chain's moment nearest to the one asked,
+for Auto and for 3x and 4x), and every generation slot's target is the one output. Nothing else.
 The adapter is in `gpu/vk/vk_framegen.cpp` (`lsfg_feed`, `lsfg_take`); `ps5/build.py` compiles the folder.

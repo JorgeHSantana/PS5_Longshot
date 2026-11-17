@@ -8,6 +8,8 @@
 #include "lsfg_shaders.h"
 #include "lsfg_translate.h"
 
+#include <cmath>
+
 namespace lsfg
 {
 namespace
@@ -115,8 +117,10 @@ bool Backend::Create(VkPhysicalDevice physical, VkDevice device, VmaAllocator al
 	m_chain = std::make_unique<LsfgChain>(m_device, *m_shaders, extent, frame_format, flow_scale);
 	m_output = std::make_unique<LsfgImage>(m_device, extent, kOutputFormat,
 		VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
-	if (m_device.Ok())
-		m_chain->SetTarget(m_device, 1, 0, 0, m_output->View());
+	// (Longshot) every generation slot writes the one output: RecordGeneration picks the slot
+	for (size_t count = 1; m_device.Ok() && count <= LSFG_MAX_GENERATIONS; count++)
+		for (size_t generation = 0; generation < count; generation++)
+			m_chain->SetTarget(m_device, count, generation, 0, m_output->View());
 	if (!m_device.Ok())
 	{
 		error = m_device.error;
@@ -173,5 +177,36 @@ bool Backend::Record(VkCommandBuffer cmd)
 	m_output->SetLayout(VK_IMAGE_LAYOUT_GENERAL);
 	m_generated++;
 	return true;
+}
+// (Longshot) Record in two steps: lsfg_backend.h
+bool Backend::RecordShared(VkCommandBuffer cmd)
+{
+	if (!m_chain)
+		return false;
+	const CommandBuffer cmdbuf(cmd);
+	m_chain->Prepare(cmdbuf);
+	const u64 count = m_count++;
+	m_frames++;
+	m_chain->Input(count).SetLayout(VK_IMAGE_LAYOUT_GENERAL);
+	m_last = count;
+	if (count < SHARED_FROM)
+		return false;
+	m_chain->DispatchShared(cmdbuf, count);
+	return count >= GENERATE_FROM;
+}
+
+f32 Backend::RecordGeneration(VkCommandBuffer cmd, f32 t)
+{
+	const CommandBuffer cmdbuf(cmd);
+	size_t best_count = 1, best_generation = 0;
+	f32 best = 2.0f;
+	for (size_t count = 1; count <= LSFG_MAX_GENERATIONS; count++)
+		for (size_t generation = 0; generation < count; generation++)
+			if (const f32 d = std::fabs(LsfgTimestamp(generation, count) - t); d < best)
+				best = d, best_count = count, best_generation = generation;
+	m_chain->DispatchGeneration(cmdbuf, m_last, best_count, best_generation, 0, m_output->Handle(), m_output->Extent());
+	m_output->SetLayout(VK_IMAGE_LAYOUT_GENERAL);
+	m_generated++;
+	return LsfgTimestamp(best_generation, best_count);
 }
 } // namespace lsfg

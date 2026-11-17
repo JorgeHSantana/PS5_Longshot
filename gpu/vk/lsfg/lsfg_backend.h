@@ -63,12 +63,18 @@ public:
 	// After the frame was drawn into FrameImage() and put in GENERAL: records the passes into `cmd`; true when the
 	// generated frame was written (to OutputImage(), left in GENERAL). Moves on to the next frame.
 	bool Record(VkCommandBuffer cmd);
+	// (Longshot) The same in two steps, for frames at other moments than halfway: RecordShared takes the frame drawn into
+	// FrameImage() (true once frames can be generated from it), and each RecordGeneration then writes OutputImage() at the
+	// chain's moment nearest to t (1/4, 1/3, 1/2, 2/3, 3/4 of the way from the frame before), which it returns.
+	bool RecordShared(VkCommandBuffer cmd);
+	f32 RecordGeneration(VkCommandBuffer cmd, f32 t);
 
 	u64 Frames() const { return m_frames; }
 	u64 Generated() const { return m_generated; }
 
 private:
 	Device m_device;
+	u64 m_last = 0; // (Longshot) the frame RecordShared took
 	std::unique_ptr<LsfgShaders> m_shaders;
 	std::unique_ptr<LsfgChain> m_chain;
 	std::unique_ptr<LsfgImage> m_output;
