@@ -66,6 +66,10 @@ extern VmaAllocator vma;   // (vk_vma.cpp)
 
 namespace mkwvk {
 int display_refresh_mhz();   // (vk_main.cpp: the window's display, mHz; outside the unnamed namespace, where it is defined)
+#ifdef __PROSPERO__
+extern "C" uint64_t hos_ps5_direct_room(void);   // (host/ps5/win32_ps5.c: the title's free direct memory in all)
+uint64_t ps5_tex_reserve();                      // (vk_texture.cpp: what is kept free for the game)
+#endif
 extern std::atomic<uint32_t> present_kind;   // (vk_replay.cpp: the frame log's)
 namespace {
 
@@ -593,9 +597,29 @@ bool ensure_size(VkCommandBuffer cmd, uint32_t w, uint32_t h) {
     if (cycle > 0) {
         const int64_t t = now_ns();
         if (!cycle_next) cycle_next = t + cycle;
-        else if (t >= cycle_next) cycle_next = t + cycle, opts.framegen_by = (opts.framegen_by + 1) % (fg_by::kMost + 1);
+        else if (t >= cycle_next) cycle_next = t + cycle, opts.framegen_by = opts.framegen_by >= fg_by::kMost ? fg_by::kLeast : opts.framegen_by + 1;
     }
-    const int by = std::clamp(opts.framegen_by, 0, (int)fg_by::kMost);
+    int by = std::clamp(opts.framegen_by, 0, (int)fg_by::kMost);
+#ifdef __PROSPERO__
+    // (Auto: PS5_MihawkGen's network while the console has memory to spare, the renderer's own, which holds no images of
+    // its own, when it is short: fg_by::auto_short, asked every 60 presents. The line is the textures' reserve
+    // (vk_texture.cpp ps5_tex_reserve); RX_VK_FG_AUTO_ROOM_MB=<n> is another, for a test)
+    if (by == fg_by::kAuto) {
+        static const uint64_t line =
+            getenv("RX_VK_FG_AUTO_ROOM_MB") ? (uint64_t)atoll(getenv("RX_VK_FG_AUTO_ROOM_MB")) << 20 : ps5_tex_reserve();
+        static bool short_now = false;
+        static int asked = 0;
+        if (asked++ % 60 == 0) {
+            const uint64_t room = hos_ps5_direct_room();
+            const bool s = fg_by::auto_short(short_now, room, line);
+            if (s != short_now)
+                logf("vk: frame interpolation by: Auto: %s (%llu MiB of memory free)",
+                     s ? "the built-in one, memory is short" : "the network again", (unsigned long long)(room >> 20));
+            short_now = s;
+        }
+        if (short_now) by = fg_by::kBuiltIn;
+    }
+#endif
 #else
     const int by = 0;
 #endif

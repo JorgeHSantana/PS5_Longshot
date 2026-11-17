@@ -19,14 +19,17 @@ using namespace mkwvk::fg_by;
 static_assert(kAuto == 0 && kBuiltIn == 1, "the PC's two values keep their numbers: options files have them");
 #ifdef __PROSPERO__
 static_assert(kMost == kLossless, "the console's row goes up to Lossless Scaling");
+static_assert(kLeast == kAuto && kDefault == kAuto, "the console's row starts at Auto, which chooses by the memory left");
 #else
-static_assert(kMost == kBuiltIn, "the PC's row is as it was");
+static_assert(kMost == kBuiltIn && kLeast == kAuto && kDefault == kAuto, "the PC's row is as it was");
 #endif
 static_assert(!wants_lossless(kAuto) && !wants_lossless(kBuiltIn) && !wants_lossless(kMihawk) && wants_lossless(kLossless));
 static_assert(wants_network(kAuto, false) && wants_network(kMihawk, false), "the network at Auto and at its own value");
 static_assert(!wants_network(kBuiltIn, false) && !wants_network(kBuiltIn, true), "Built-in: neither of the two");
 static_assert(!wants_network(kLossless, true), "never the network and the chain at once");
 static_assert(wants_network(kLossless, false), "no Lossless.dll: the network's frames, not none");
+static_assert(!auto_short(false, 1025, 1024) && auto_short(false, 1023, 1024), "Auto: short under the line");
+static_assert(auto_short(true, 2047, 1024) && !auto_short(true, 2048, 1024), "Auto: to spare again only at twice the line");
 int main() { return 0; }
 """
 
@@ -46,7 +49,10 @@ def main():
     menu = (vk / "vk_menu.cpp").read_text(encoding="utf-8")
     host = (ROOT / "host" / "hos_main.c").read_text(encoding="utf-8")
     checks = [
-        ("&opts.framegen_by, 0, fg_by::kMost, 1" in menu, "the menu's row does not go up to the console's values"),
+        ("&opts.framegen_by, fg_by::kLeast, fg_by::kMost, 1" in menu, "the menu's row is not the console's values"),
+        ('"Fill to %d fps"' in menu and '"%dx (game at %d fps)"' in menu,
+         "the console's Frame generation values do not say what they do to the game's rate"),
+        ("fg_by::auto_short(short_now, room, line)" in framegen, "the console's Auto does not choose by the memory left"),
         ('"MihawkGen FG"' in menu and '"Lossless Scaling FG"' in menu, "the console's generators have no name in the menu"),
         ('getenv("RX_VK_LSFG")' not in framegen, "Lossless Scaling is still asked for by a variable, not by the row"),
         ("fg.by == by" in framegen, "a change of the row does not make the generators again"),

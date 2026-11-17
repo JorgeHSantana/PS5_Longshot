@@ -82,6 +82,7 @@ extern char** environ;
 #endif
 
 namespace mkwvk {
+int display_refresh_mhz();   // (vk_main.cpp: the window's display, mHz. PS5: the Frame generation row's names)
 int64_t slot_wait_ns();   // (vk_replay.cpp: the replay's waits for a recording slot so far, the FPS counter's Dev line)
 int display_refresh_mhz();   // (vk_main.cpp: the window's display, asked once a second at most: the FPS counter's V-Sync target)
 HWND app_window();
@@ -129,8 +130,20 @@ const char* hint_in(const char* const* t, int n, int lo, int v, int variant) {
         static const char* const t[] = {__VA_ARGS__};                                                                        \
         return hint_in(t, (int)(sizeof t / sizeof t[0]), lo, v, variant);                                                    \
     }
+/// (PS5) The display's refresh rate in whole Hz (59.94 is 60), 60 when not known
+int console_hz() {
+    const int hz = (display_refresh_mhz() + 500) / 1000;
+    return hz > 0 ? hz : 60;
+}
 const char* tx_framegen(int v) {
     static const char* t[] = {"Off", "Auto", "2x", "3x", "4x", "5x", "6x", "7x", "8x"};
+#ifdef __PROSPERO__   // (the console's display takes a frame at each refresh, so Auto leaves the game at its own rate and
+                     // fills the refreshes it misses, and Nx holds the game at the refresh rate over N. Named for what
+                     // each does to the game: "Auto" and "2x" said neither, and the row below had an Auto of its own)
+    static char b[9][48];
+    if (v == 1) return snprintf(b[1], sizeof b[1], "Fill to %d fps", console_hz()), b[1];
+    if (v >= 2 && v <= 8) return snprintf(b[v], sizeof b[v], "%dx (game at %d fps)", v, console_hz() / v), b[v];
+#endif
     return t[v];
 }
 const char* tx_onoff(int v) { return v ? "On" : "Off"; }
@@ -1053,6 +1066,15 @@ MENU_HINTS(hn_preset, 0, "Each row as you set it. Changing most rows yourself co
 MENU_HINTS(hn_gpu, 0, "The best dedicated GPU.")
 /// Frame generation: how many frames are made for each of the game's
 const char* hn_framegen(int v, int variant) {
+#ifdef __PROSPERO__   // (the console: what each value does to the game's own rate there, as its name says: tx_framegen)
+    if (variant > 0) return nullptr;
+    if (v == 1) return "The game runs at its own rate, and frames are made only for the display's refreshes it does not reach: the least input delay.";
+    if (v >= 2) {
+        static char h[9][160];
+        v = std::min(v, 8);
+        return snprintf(h[v], sizeof h[v], "The game is held at %d fps at most, with %d made between each two of its frames: more input delay.", console_hz() / v, v - 1), h[v];
+    }
+#endif
     // (2x: by AMD FSR 3.1 where it runs, from the scene's depth and motion: vk_framegen.cpp. Variant 1 is that text)
     if (v == 2 && (variant < 0 ? fsr3fi::frames_wanted() != 0 : variant == 1))
         return "One made frame between each two of the game's, by AMD FSR 3.1 from the scene's depth and motion.";
@@ -1118,7 +1140,7 @@ const char* hn_framegen_by(int v, int variant) {
 #ifdef __PROSPERO__   // (the console's generators, fg_by.h: no DLSS there, so none of the lines below. Variants: the
                      // value's line, then the one for when its generator is not there)
     static const char* const ps5[] = {
-        "PS5_MihawkGen's network where it runs (2x, 3x and Auto), else the built-in one.",
+        "PS5_MihawkGen's network while the console has memory to spare; the built-in one, the lightest, when it is short.",
         "The renderer's own: made from the finished picture alone.",
         "PS5_MihawkGen's trained network, from the finished picture: 2x, 3x and Auto. Above 3x the built-in one makes the frames.",
         "Lossless Scaling's frame generation, with the shaders of your own Lossless.dll: 2x to 4x and Auto.",
@@ -1425,8 +1447,8 @@ Row rows[] = {
     {TAB_GRAPHICS, "Frame generation", &opts.framegen, 0, 8, 1, tx_framegen,
      "Makes frames between the game's own, for smoother motion, at a little input delay. Fast motion or camera cuts can "
      "show artifacts.", hn_framegen, false, true},
-    {TAB_GRAPHICS, "Frame generation by", &opts.framegen_by, 0, fg_by::kMost, 1, tx_framegen_by,
-#ifdef __PROSPERO__   // (Auto, the built-in one, PS5_MihawkGen's network, Lossless Scaling's)
+    {TAB_GRAPHICS, "Frame generation by", &opts.framegen_by, fg_by::kLeast, fg_by::kMost, 1, tx_framegen_by,
+#ifdef __PROSPERO__   // (Auto by the memory left, the built-in one, PS5_MihawkGen's network, Lossless Scaling's: fg_by.h)
      "Who makes the frames. Lossless Scaling's needs your own Lossless.dll in the game's lossless folder. Changes at once.", hn_framegen_by, false, true},
 #else
      "Who makes the frames at 2x and up. NVIDIA DLSS Frame Generation needs a temporal Upscaler (DLSS, DLAA or FSR) for "
@@ -3583,7 +3605,7 @@ int report_default(const Row& r, int fixed, const char** named) {
     *named = nullptr;
     if (r.value == &opts.ultrawide) return aspect_of_choice(defaults.output_res, defaults.ultrawide);
     if (r.value == &opts.game_lang) return i18n::game_lang_index();
-    if (r.value == &opts.framegen_by) *named = "Auto";
+    if (r.value == &opts.framegen_by && fg_by::kLeast == fg_by::kAuto) *named = "Auto";
     return fixed;
 }
 // (longshot) the Gameplay tab's Bug report: the rows not at their defaults, as the menu shows them, for its "Changes from the
@@ -5033,6 +5055,8 @@ void menu_init() {
                         const int bit = 1 << i;
                         opts.hold_toggle = atoi(eq + 1) == 1 ? opts.hold_toggle | bit : opts.hold_toggle & ~bit;
                     }
+            // (PS5: a file's Auto, the row's value before it had the console's generators: the network's, as it was)
+            if (!strcmp(line, "frame_generation_by") && atoi(eq + 1) < fg_by::kLeast) opts.framegen_by = fg_by::kDefault;
             has_resolution |= !strcmp(line, "resolution");
             has_output |= !strcmp(line, "output_res");
             v2 |= !strcmp(line, "options_version");
