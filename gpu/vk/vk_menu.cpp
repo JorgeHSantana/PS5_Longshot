@@ -43,6 +43,7 @@
 #include "vk_menu_keys.h"   // (which gamepad buttons confirm and go back: those A and B are bound to)         // (how it looks: Dear ImGui, vk_imgui.h)
 #include "vk_dlss.h"
 #include "vk_framegen.h"   // (Frame generation by: who makes the frames now, framegen_maker)
+#include "fg_by.h"         // (PS5: the row's two more values)
 #include "vk_bug_report.h"   // (the Gameplay tab's Bug report: what it writes, and how)
 #include "../../host/hos_wide_size.h"   // (the widescreen picture's size, as host/hos_main.c works it out)
 #include "../../host/audio_output_devices.h"
@@ -1072,11 +1073,15 @@ const char* framegen_maker_name() {
     case FgMaker::Dlss: return "DLSS FG";
     case FgMaker::Fsr3: return "FSR 3.1 FG";
     case FgMaker::BuiltIn: return "Built-in FG";
+    case FgMaker::Mihawk: return "MihawkGen FG";
+    case FgMaker::Lossless: return "Lossless Scaling FG";
     default: return nullptr;
     }
 }
 /// Frame generation by: at Auto, who makes the frames now, so a player sees whether DLSS Frame Generation runs
 const char* tx_framegen_by(int v) {
+    if (v == fg_by::kMihawk) return "MihawkGen";   // (PS5's two: fg_by::kMost)
+    if (v == fg_by::kLossless) return "Lossless Scaling";
     const char* who = v ? nullptr : framegen_maker_name();
     if (!who) return v ? "Built-in FG" : "Auto";
     static char b[40];
@@ -1110,6 +1115,24 @@ const char* framegen_skip_text(int why, unsigned most) {
 /// Its line: at Auto with another than DLSS-G making the frames, why ("Not DLSS FG now: " and framegen_skip_text). Variants
 /// (every one): Auto's, Built-in's, then "Not DLSS FG now: " with each reason
 const char* hn_framegen_by(int v, int variant) {
+#ifdef __PROSPERO__   // (the console's generators, fg_by.h: no DLSS there, so none of the lines below. Variants: the
+                     // value's line, then the one for when its generator is not there)
+    static const char* const ps5[] = {
+        "PS5_MihawkGen's network where it runs (2x, 3x and Auto), else the built-in one.",
+        "The renderer's own: made from the finished picture alone.",
+        "PS5_MihawkGen's trained network, from the finished picture: 2x, 3x and Auto. Above 3x the built-in one makes the frames.",
+        "Lossless Scaling's frame generation, with the shaders of your own Lossless.dll: 2x to 4x and Auto.",
+    };
+    static const char* const missing[] = {
+        nullptr, nullptr,
+        "MihawkGen's network did not load (framegen/network.fgw): the built-in one makes the frames.",
+        "No Lossless.dll was read from the game's lossless folder: MihawkGen or the built-in one makes the frames.",
+    };
+    v = std::clamp(v, 0, (int)fg_by::kMost);
+    if (variant == 0) return ps5[v];
+    if (variant > 0) return variant == 1 ? missing[v] : nullptr;
+    return missing[v] && opts.framegen >= 1 && framegen_by_missing() ? missing[v] : ps5[v];
+#endif
     static const char* const t[] = {
         "NVIDIA DLSS Frame Generation where it runs (RTX 40 and newer, with the Upscaler's depth and motion), else the "
         "built-in one.",
@@ -1402,9 +1425,13 @@ Row rows[] = {
     {TAB_GRAPHICS, "Frame generation", &opts.framegen, 0, 8, 1, tx_framegen,
      "Makes frames between the game's own, for smoother motion, at a little input delay. Fast motion or camera cuts can "
      "show artifacts.", hn_framegen, false, true},
-    {TAB_GRAPHICS, "Frame generation by", &opts.framegen_by, 0, 1, 1, tx_framegen_by,
+    {TAB_GRAPHICS, "Frame generation by", &opts.framegen_by, 0, fg_by::kMost, 1, tx_framegen_by,
+#ifdef __PROSPERO__   // (Auto, the built-in one, PS5_MihawkGen's network, Lossless Scaling's)
+     "Who makes the frames. Lossless Scaling's needs your own Lossless.dll in the game's lossless folder. Changes at once.", hn_framegen_by, false, true},
+#else
      "Who makes the frames at 2x and up. NVIDIA DLSS Frame Generation needs a temporal Upscaler (DLSS, DLAA or FSR) for "
      "the scene's depth and motion. Changes at once.", hn_framegen_by, false, true},
+#endif
     {TAB_GRAPHICS, "Frame pacing", &opts.pace, 0, 1, 1, tx_onoff, "When each frame is shown.", hn_pace},
     {TAB_GRAPHICS, "Game frame rate cap", &opts.fps_cap, 0, 6, 1, tx_fps_cap,
      "Limits frames rendered by the game. Generated frames are additional. Changes at once. "
@@ -5087,9 +5114,12 @@ void menu_init() {
     fps_level_now.store(fps_stats::level_of(opts.show_fps), std::memory_order_relaxed);
     output_field_show();   // (longshot: Custom output size, the size of the player's own, as the file has it)
     // (the environment over the saved rows, for this run only: env_override, save)
-    // (PS5: 1 is Auto, a frame for each of the display's refreshes. The console's built-in default is 2 (host/hos_main.c), and
-    // with 2 as the least the file's Auto could not be had there)
+    // (PS5: 1 is Auto, a frame for each of the display's refreshes. The console's 2x out of the box is the row's default
+    // there (vk_menu.h), which the menu changes and the file keeps: as a variable set at every start it was forced over both)
     if (const char* e = getenv("RX_VK_FRAMEGEN_MULT")) env_override(&opts.framegen, std::min(std::max(atoi(e), 1), 8));
+    // (PS5: RX_VK_LSFG=1, from before the row had Lossless Scaling's: the row at it for this run)
+    if (const char* e = getenv("RX_VK_LSFG"); e && e[0] == '1' && fg_by::kMost >= fg_by::kLossless)
+        env_override(&opts.framegen_by, fg_by::kLossless);
     if (const char* e = getenv("RX_VK_PACE")) env_override(&opts.pace, !env_value_off(e));
     if (const char* e = getenv("RX_VK_UPSCALE"))
         for (Row& r : rows)

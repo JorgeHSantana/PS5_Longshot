@@ -1,0 +1,63 @@
+"""The console's Frame generation by row: Auto, Built-in, MihawkGen, Lossless Scaling.
+
+The menu had Auto and Built-in only: PS5_MihawkGen's network could not be chosen or turned off there, and Lossless
+Scaling's frames were had with a variable in a file (RX_VK_LSFG=1). The row's 2x was forced at every start, over the
+player's choice. gpu/vk/fg_by.h says which generator each value asks for; it is compiled here alone, for the PC and
+for the console.
+
+python -I -B tests/test_framegen_by.py [--cxx g++]
+"""
+import argparse
+import subprocess
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+FIXTURE = r"""#include "fg_by.h"
+using namespace mkwvk::fg_by;
+static_assert(kAuto == 0 && kBuiltIn == 1, "the PC's two values keep their numbers: options files have them");
+#ifdef __PROSPERO__
+static_assert(kMost == kLossless, "the console's row goes up to Lossless Scaling");
+#else
+static_assert(kMost == kBuiltIn, "the PC's row is as it was");
+#endif
+static_assert(!wants_lossless(kAuto) && !wants_lossless(kBuiltIn) && !wants_lossless(kMihawk) && wants_lossless(kLossless));
+static_assert(wants_network(kAuto, false) && wants_network(kMihawk, false), "the network at Auto and at its own value");
+static_assert(!wants_network(kBuiltIn, false) && !wants_network(kBuiltIn, true), "Built-in: neither of the two");
+static_assert(!wants_network(kLossless, true), "never the network and the chain at once");
+static_assert(wants_network(kLossless, false), "no Lossless.dll: the network's frames, not none");
+int main() { return 0; }
+"""
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--cxx", default="g++")
+    a = p.parse_args()
+    vk = ROOT / "gpu" / "vk"
+    with tempfile.TemporaryDirectory(prefix="framegen-by-") as tmp:
+        cpp = Path(tmp) / "fixture.cpp"
+        cpp.write_text(FIXTURE, encoding="utf-8")
+        for define in ([], ["-D__PROSPERO__"]):
+            subprocess.run([a.cxx, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", "-I", str(vk)] + define +
+                           [str(cpp)], check=True)
+    framegen = (vk / "vk_framegen.cpp").read_text(encoding="utf-8")
+    menu = (vk / "vk_menu.cpp").read_text(encoding="utf-8")
+    host = (ROOT / "host" / "hos_main.c").read_text(encoding="utf-8")
+    checks = [
+        ("&opts.framegen_by, 0, fg_by::kMost, 1" in menu, "the menu's row does not go up to the console's values"),
+        ('"MihawkGen FG"' in menu and '"Lossless Scaling FG"' in menu, "the console's generators have no name in the menu"),
+        ('getenv("RX_VK_LSFG")' not in framegen, "Lossless Scaling is still asked for by a variable, not by the row"),
+        ("fg.by == by" in framegen, "a change of the row does not make the generators again"),
+        ("note_maker(flow ? FgMaker::BuiltIn : who)" in framegen, "Auto's frames by the console's generators are not noted"),
+        ('{"RX_VK_FRAMEGEN_MULT", "2"}' not in host, "2x is still forced at every start on the console"),
+    ]
+    bad = [why for ok, why in checks if not ok]
+    if bad:
+        raise SystemExit("FAIL: " + "; ".join(bad))
+    print("PASS: the console's Frame generation by row: 4 values, one generator at a time, 2x as a default")
+
+
+if __name__ == "__main__":
+    main()

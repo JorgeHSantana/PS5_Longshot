@@ -1,0 +1,29 @@
+// (PS5) The Frame generation by row on the console: which of its generators makes a set's frames. Nothing of Vulkan here:
+// tests/test_framegen_by.py compiles it alone.
+#pragma once
+
+namespace mkwvk::fg_by {
+
+// (the row's values, the options file's frame_generation_by. 0 and 1 are the PC's two; the console adds its own)
+enum : int { kAuto = 0, kBuiltIn = 1, kMihawk = 2, kLossless = 3 };
+#ifdef __PROSPERO__
+inline constexpr int kMost = kLossless;
+#else
+inline constexpr int kMost = kBuiltIn;
+#endif
+
+constexpr const char* name(int by) {
+    return by == kBuiltIn ? "Built-in" : by == kMihawk ? "MihawkGen" : by == kLossless ? "Lossless Scaling" : "Auto";
+}
+
+/// Lossless Scaling's chain is asked for: at its own value only (it needs the player's own Lossless.dll)
+constexpr bool wants_lossless(int by) { return by == kLossless; }
+
+/// PS5_MihawkGen's network is asked for: at Auto and at its own value, and at Lossless Scaling's while that chain is not
+/// there (no Lossless.dll, or it was not made), so a player without the file still has the network's frames.
+/// Never both at once: each holds its own images, and the console's memory is the game's first
+constexpr bool wants_network(int by, bool lossless_there) {
+    return by == kAuto || by == kMihawk || (by == kLossless && !lossless_there);
+}
+
+}   // namespace mkwvk::fg_by
