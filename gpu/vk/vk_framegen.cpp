@@ -25,6 +25,7 @@
 #include "vk_reflex.h"   // (NVIDIA Reflex: which game frame a set shows, reflex_frame / reflex_present_frame)
 #include "vk_fsr3_inputs.h"   // (AMD FSR 3.1 frame interpolation's depth and motion)
 #include "vk_fsr3fi.h"
+#include <sys/stat.h>
 #include "vk_menu.h"
 #include "fg_by.h"
 #include "vk_present_rect.h"
@@ -460,16 +461,21 @@ void lsfg_drop() {   // (with drop_size: the device is idle)
     lsfgen.tried = false;
 }
 
+/// Where the player's Lossless.dll is looked for, in order (a null: not set)
+std::vector<const char*> lsfg_dirs() {
+#ifdef __PROSPERO__
+    return {getenv("RX_VK_LSFG_DIR"), "/app0/lossless", "/data/prosperoeden/user/lossless"};
+#else
+    return {getenv("RX_VK_LSFG_DIR"), "lossless"};
+#endif
+}
+
 bool lsfg_ready() {   // (after ensure_size: the chain is made for the frames' size)
     if (!fg_by::wants_lossless(fg.by)) return false;   // (the row: not asked for, so not made)
     if (lsfgen.tried) return lsfgen.be != nullptr;
     lsfgen.tried = true;
     if (lsfgen.modules.empty()) {
-#ifdef __PROSPERO__
-        const char* const dirs[] = {getenv("RX_VK_LSFG_DIR"), "/app0/lossless", "/data/prosperoeden/user/lossless"};
-#else
-        const char* const dirs[] = {getenv("RX_VK_LSFG_DIR"), "lossless"};
-#endif
+        const std::vector<const char*> dirs = lsfg_dirs();
         lsfg::LosslessStatus status = lsfg::LosslessStatus::NotInstalled;
         std::string used;
         for (const char* dir : dirs) {
@@ -940,6 +946,17 @@ FgMaker framegen_maker() {
 }
 
 bool framegen_by_short() { return by_short; }
+
+bool framegen_lossless_file() {   // (the menu's thread, at its start: a file by that name, not read yet)
+#ifdef LONGSHOT_LSFG
+    if (const char* e = getenv("RX_VK_LSFG"); e && e[0] == '0') return false;   // (RX_VK_LSFG=0: as without the file)
+    for (const char* dir : lsfg_dirs()) {
+        struct stat st;
+        if (dir && stat(lsfg::FindLosslessDll(dir).c_str(), &st) == 0) return true;
+    }
+#endif
+    return false;
+}
 
 bool framegen_by_missing() {   // (the menu's thread: a flag and a pointer the replay thread sets, read as they are)
 #ifdef LONGSHOT_LSFG

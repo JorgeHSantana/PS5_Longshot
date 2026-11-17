@@ -19,6 +19,9 @@ FgMaker framegen_maker();
 bool framegen_by_missing();
 /// (PS5) The console's memory is short and the renderer's own makes the frames in place of the row's generator
 bool framegen_by_short();
+/// (PS5) There is a Lossless.dll where Lossless Scaling's frames are read from (vk_framegen.cpp lsfg_dirs): the Frame
+/// generation by row offers them only then
+bool framegen_lossless_file();
 /// (PS5) Frame generation's step for the memory left: 0 the row's generator, 1 the renderer's own, 2 none (fg_by.h level_next)
 int framegen_memory_level();
 /// The first frame the last framegen_record made (null when it made none), w x h, GENERAL

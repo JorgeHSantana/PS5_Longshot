@@ -1453,7 +1453,7 @@ Row rows[] = {
      "show artifacts.", hn_framegen, false, true},
     {TAB_GRAPHICS, "Frame generation by", &opts.framegen_by, fg_by::kLeast, fg_by::kMost, 1, tx_framegen_by,
 #ifdef __PROSPERO__   // (the built-in one, PS5_MihawkGen's network, Lossless Scaling's; no Auto there: fg_by.h)
-     "Who makes the frames. Lossless Scaling's needs your own Lossless.dll in the game's lossless folder. Changes at once.", hn_framegen_by, false, true},
+     "Who makes the frames. Lossless Scaling's is offered with your own Lossless.dll in the game's lossless folder. Changes at once.", hn_framegen_by, false, true},
 #else
      "Who makes the frames at 2x and up. NVIDIA DLSS Frame Generation needs a temporal Upscaler (DLSS, DLAA or FSR) for "
      "the scene's depth and motion. Changes at once.", hn_framegen_by, false, true},
@@ -5020,6 +5020,14 @@ void menu_init() {
     if (done) return;
     done = true;
     for (auto& count : item_counts) count.store(-1, std::memory_order_relaxed);
+#ifdef __PROSPERO__
+    // (PS5: Lossless Scaling's frames are read from the player's own Lossless.dll. Without the file the Frame generation by
+    // row does not offer them, a value that could only leave the frames to another generator; a file's choice of it is
+    // then read as PS5_MihawkGen's, the end of the row's range)
+    if (!framegen_lossless_file())
+        for (Row& r : rows)
+            if (r.value == &opts.framegen_by) r.hi = fg_by::kMihawk;
+#endif
     bool has_options = false;
     bool has_output = false;   // (an output_res= line: the Output resolution chosen; none: hos_output_default, as the host)
     bool has_memory_budget = false;   // (a file from before memory_budget: its preset's)
@@ -5146,7 +5154,7 @@ void menu_init() {
     // there (vk_menu.h), which the menu changes and the file keeps: as a variable set at every start it was forced over both)
     if (const char* e = getenv("RX_VK_FRAMEGEN_MULT")) env_override(&opts.framegen, std::min(std::max(atoi(e), 1), 8));
     // (PS5: RX_VK_LSFG=1, from before the row had Lossless Scaling's: the row at it for this run)
-    if (const char* e = getenv("RX_VK_LSFG"); e && e[0] == '1' && fg_by::kMost >= fg_by::kLossless)
+    if (const char* e = getenv("RX_VK_LSFG"); e && e[0] == '1' && fg_by::kMost >= fg_by::kLossless && framegen_lossless_file())
         env_override(&opts.framegen_by, fg_by::kLossless);
     if (const char* e = getenv("RX_VK_PACE")) env_override(&opts.pace, !env_value_off(e));
     if (const char* e = getenv("RX_VK_UPSCALE"))
