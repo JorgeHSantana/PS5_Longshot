@@ -33,6 +33,12 @@
 #include "framegen.h"   // (PS5_MihawkGen's generator, framegen/include: ps5/build.py)
 #endif
 #include "vk_texture.h"
+#ifdef LONGSHOT_LSFG
+#include "lsfg/lsfg_backend.h"   // (Lossless Scaling's frame generation: gpu/vk/lsfg)
+namespace mkwvk {
+extern VmaAllocator vma;   // (vk_vma.cpp)
+}
+#endif
 
 #include "vk_builtin_spv.h"   // (RX_VK_SHADER_DIR)
 #include "shaders/fg_copy_comp_spv.h"
@@ -423,8 +429,124 @@ bool neural_frames(VkCommandBuffer cmd, int set, int prev, int cur, int n, const
 }
 #endif
 
+#ifdef LONGSHOT_LSFG
+// (PS5) Lossless Scaling's frame generation (LSFG), from the player's own Lossless.dll: gpu/vk/lsfg, PS5SX2's port of the Eden
+// emulator's (PROVENANCE.md). Its chain takes every frame of the game in order and, from the third since a reset, makes the frame
+// halfway between the last two: the made frame of 2x, in place of PS5_MihawkGen's and of the block matching below.
+// RX_VK_LSFG=1: on (off by default). RX_VK_LSFG_DIR=<folder>: where Lossless.dll is (default /app0/lossless, then
+// /data/prosperoeden/user/lossless, where ProsperoEden keeps the player's). RX_VK_LSFG_FLOW=<0.25 to 1>: the optical flow's
+// share of the frame's size (default 0.5 above 1920x1080, else 1).
+struct Lsfg {
+    lsfg::Backend* be = nullptr;
+    bool tried = false;
+    lsfg::ShaderModules modules;
+    uint64_t fed = 0, made = 0, taken = 0;
+} lsfgen;
+
+void lsfg_drop() {   // (with drop_size: the device is idle)
+    delete lsfgen.be;
+    lsfgen.be = nullptr;
+    lsfgen.tried = false;
+}
+
+bool lsfg_ready() {   // (after ensure_size: the chain is made for the frames' size)
+    if (lsfgen.tried) return lsfgen.be != nullptr;
+    lsfgen.tried = true;
+    if (const char* e = getenv("RX_VK_LSFG"); !e || e[0] != '1') return false;
+    if (lsfgen.modules.empty()) {
+#ifdef __PROSPERO__
+        const char* const dirs[] = {getenv("RX_VK_LSFG_DIR"), "/app0/lossless", "/data/prosperoeden/user/lossless"};
+#else
+        const char* const dirs[] = {getenv("RX_VK_LSFG_DIR"), "lossless"};
+#endif
+        lsfg::LosslessStatus status = lsfg::LosslessStatus::NotInstalled;
+        std::string used;
+        for (const char* dir : dirs) {
+            if (!dir) continue;
+            used = lsfg::FindLosslessDll(dir);
+            uint64_t size = 0;
+            status = lsfg::LoadShaderModules(used, lsfgen.modules, &size);
+            if (status == lsfg::LosslessStatus::Ok) {
+                logf("vk: LSFG: %zu shaders from %s (%llu bytes)", lsfgen.modules.size(), used.c_str(), (unsigned long long)size);
+                break;
+            }
+            logf("vk: LSFG: %s: %s", used.c_str(), lsfg::LosslessStatusText(status));
+            lsfgen.modules.clear();
+        }
+        if (status != lsfg::LosslessStatus::Ok) {
+            logf("vk: LSFG: no Lossless.dll to read the shaders from: the other generators make the frames");
+            return false;
+        }
+    }
+    float flow = (uint64_t)fg.w * fg.h > 1920ull * 1080ull ? 0.5f : 1.0f;
+    if (const char* e = getenv("RX_VK_LSFG_FLOW")) flow = std::clamp((float)atof(e), 0.25f, 1.0f);
+    std::string error;
+    lsfg::Backend* be = new lsfg::Backend;
+    if (!be->Create(dev.physical, dev.device, vma, lsfgen.modules, fg.w, fg.h, VK_FORMAT_R8G8B8A8_UNORM, flow, error)) {
+        logf("vk: LSFG: %s: the other generators make the frames", error.c_str());
+        delete be;
+        return false;
+    }
+    lsfgen.be = be;
+    logf("vk: LSFG: Lossless Scaling's shaders make the frame between two of the game's (%ux%u, flow %.2f; %s)", fg.w, fg.h,
+         flow, be->Notes().c_str());
+    return true;
+}
+
+void lsfg_layout(VkCommandBuffer cmd, VkImage image, VkImageLayout from) {   // (to GENERAL, what the chain starts from)
+    VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+    b.srcStageMask = b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    b.srcAccessMask = b.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    b.oldLayout = from;
+    b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.image = image;
+    b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    VkDependencyInfo d{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    d.imageMemoryBarrierCount = 1;
+    d.pImageMemoryBarriers = &b;
+    vkCmdPipelineBarrier2(cmd, &d);
+}
+
+/// The game's frame fg.frames[cur] into the chain, every present and in order (blend false: no frame before it to blend from,
+/// the chain starts again); true when the frame halfway between it and the one before is in the chain's output
+bool lsfg_feed(VkCommandBuffer cmd, int cur, bool blend) {
+    if (!lsfg_ready()) return false;
+    if (!blend) lsfgen.be->Reset();
+    const VkImage in = lsfgen.be->FrameImage();
+    lsfg_layout(cmd, in, VK_IMAGE_LAYOUT_UNDEFINED);   // (whatever the chain's passes left it in: all of it is written here)
+    const VkImageCopy c{{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0},
+                        {fg.w, fg.h, 1}};
+    vkCmdCopyImage(cmd, fg.frames[cur].image, VK_IMAGE_LAYOUT_GENERAL, in, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    full_barrier(cmd);
+    const bool made = lsfgen.be->Record(cmd);
+    note_work();   // (the chain's dispatches are not counted: the barriers after them are not left out)
+    full_barrier(cmd);
+    lsfgen.fed++;
+    lsfgen.made += made;
+    if (lsfgen.fed % 600 == 0) {
+        logf("vk: LSFG: %llu frames made and %llu shown in the last 600 of the game's", (unsigned long long)lsfgen.made,
+             (unsigned long long)lsfgen.taken);
+        lsfgen.made = lsfgen.taken = 0;
+    }
+    return made;
+}
+
+/// The chain's output (after lsfg_feed said true) into a set's frame, w x h R8G8B8A8 in GENERAL
+void lsfg_take(VkCommandBuffer cmd, VkImage out) {
+    const VkImageCopy c{{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0},
+                        {fg.w, fg.h, 1}};
+    vkCmdCopyImage(cmd, lsfgen.be->OutputImage(), VK_IMAGE_LAYOUT_GENERAL, out, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    full_barrier(cmd);
+    lsfgen.taken++;
+}
+#endif
+
 // Only after the display jobs and device have drained (ensure_size), or before any frame used these images.
 void drop_size() {
+#ifdef LONGSHOT_LSFG
+    lsfg_drop();
+#endif
 #ifdef HOOKSHOT_MIHAWKGEN
     neural_drop();
 #endif
@@ -1051,6 +1173,9 @@ bool framegen_record(VkCommandBuffer cmd, VkImageView src, uint32_t sw, uint32_t
     const int32_t pc[4] = {x0, y0, w, h};
     pass(cmd, fg.copy, {{src, fg.nearest}, {fg.frames[cur].view, VK_NULL_HANDLE}}, uw, uh, pc, sizeof pc);
     pass(cmd, fg.luma, {{fg.frames[cur].view, fg.nearest}, {fg.lumas[cur].view, VK_NULL_HANDLE}}, qw, qh);
+#ifdef LONGSHOT_LSFG
+    const bool lsfg_mid = lsfg_feed(cmd, cur, blend);   // (Lossless Scaling's halfway frame, where it is on)
+#endif
     set->made = 0;
     set->shown = -1;
     if (auto_rate) {   // (Auto: a frame for each of the display's refreshes, at its own time)
@@ -1072,6 +1197,13 @@ bool framegen_record(VkCommandBuffer cmd, VkImageView src, uint32_t sw, uint32_t
             int made = 0;
             for (int k = 0; k < n; k++)
                 if (t[k] <= 0.999f) nt[made] = t[k], out[made++] = set->frame[k].view;
+#ifdef LONGSHOT_LSFG
+            if (lsfg_mid && made == 1 && nt[0] > 0.35f && nt[0] < 0.65f) {   // (the one frame between, near the middle)
+                for (int k = 0; k < n; k++)
+                    if (t[k] <= 0.999f) lsfg_take(cmd, set->frame[k].image);
+                neural_made = true;
+            } else
+#endif
             neural_made = neural_frames(cmd, (int)(set - fg.sets), prev, cur, made, nt, out);
         }
 #endif
@@ -1124,6 +1256,10 @@ bool framegen_record(VkCommandBuffer cmd, VkImageView src, uint32_t sw, uint32_t
         float nt[kMaxMult];
         VkImageView out[kMaxMult];
         for (int k = 1; k < m; k++) nt[k - 1] = (float)k / (float)m, out[k - 1] = set->frame[k - 1].view;
+#ifdef LONGSHOT_LSFG
+        if (lsfg_mid && m == 2) lsfg_take(cmd, set->frame[0].image), set->made = 1, neural_made = true;   // (2x: the midpoint)
+        else
+#endif
         if (neural_frames(cmd, (int)(set - fg.sets), prev, cur, m - 1, nt, out)) set->made = m - 1, neural_made = true;
     }
 #endif
