@@ -6,6 +6,9 @@
 namespace mkwvk {
 
 bool framegen_on();
+/// (PS5) Once a game's present, on the replay thread, before framegen_on is asked for it: frame generation's step for
+/// the console's memory left, and its images let go when it is off. It waits for the display thread; nothing elsewhere
+void framegen_memory_tick();
 /// Records the frame's processing into the present's recording (src: the window texture's view, sw x sh, the crop
 /// x, y, w, h; native_pq: the encoding of that captured present); false when interpolation cannot run
 /// (the present goes to the window as without it)

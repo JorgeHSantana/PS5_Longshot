@@ -1,4 +1,4 @@
-"""The console's Frame generation by row: Auto, Built-in, MihawkGen, Lossless Scaling.
+"""The console's Frame generation by row: Built-in FG, FSR 3.1 FG, MihawkGen, Lossless Scaling.
 
 The menu had Auto and Built-in only: PS5_MihawkGen's network could not be chosen or turned off there, and Lossless
 Scaling's frames were had with a variable in a file (RX_VK_LSFG=1). The row's 2x was forced at every start, over the
@@ -11,6 +11,8 @@ import argparse
 import subprocess
 import tempfile
 from pathlib import Path
+
+RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -70,9 +72,17 @@ def main():
                            [str(cpp)], check=True)
     framegen = (vk / "vk_framegen.cpp").read_text(encoding="utf-8")
     menu = (vk / "vk_menu.cpp").read_text(encoding="utf-8")
+    replay = (vk / "vk_replay.cpp").read_text(encoding="utf-8")
     host = (ROOT / "host" / "hos_main.c").read_text(encoding="utf-8")
     checks = [
         ("r.lo = fg_by::kLeast" in menu, "the menu's row is not the console's values"),
+        ("fsr3fi::release();" in framegen[framegen.index("void drop_size() {"):framegen.index("bool by_short")],
+         "FSR 3.1's images stay in the console's memory after the row left it"),
+        ("release_when_off" not in framegen[framegen.index("bool framegen_on() {"):framegen.index("void framegen_memory_tick() {")]
+         and "memory_level_tick" not in framegen[framegen.index("bool framegen_on() {"):framegen.index("void framegen_memory_tick() {")],
+         "framegen_on waits for the display thread, which asks it (present_image): the game stops when memory turns it off"),
+        (replay.count("framegen_memory_tick();") == 1 and replay.index("framegen_memory_tick();") < replay.index("const bool fg_after = framegen_on()"),
+         "the memory step is not once a game's present, before framegen_on"),
         ('"Fill to %d fps"' in menu and '"%dx (game at %d fps)"' in menu,
          "the console's Frame generation values do not say what they do to the game's rate"),
         ("fg_by::level_held(level, room, line, &ups)" in framegen, "frame generation does not step down by the memory left"),

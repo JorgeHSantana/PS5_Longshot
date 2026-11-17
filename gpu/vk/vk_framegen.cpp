@@ -621,7 +621,14 @@ bool lossless_there() {
 #endif
 
 // Only after the display jobs and device have drained (ensure_size), or before any frame used these images.
+#ifdef __PROSPERO__
+void hud_release();   // (below, with the HUD's copies)
+#endif
 void drop_size() {
+#ifdef __PROSPERO__   // (FSR 3.1's images and the HUD's copies for it: let go with the rest, made again if it is still asked)
+    fsr3fi::release();
+    hud_release();
+#endif
 #ifdef LONGSHOT_LSFG
     lsfg_drop();
 #endif
@@ -1159,7 +1166,7 @@ bool framegen_wanted(int menu_value, int allow) {
 }
 
 #ifdef __PROSPERO__
-/// (PS5) The step frame generation is at for the memory left (fg_by::level_next), asked every 120 calls (60 presents) on
+/// (PS5) The step frame generation is at for the memory left (fg_by::level_next), asked every 60 of the game's presents on
 /// the replay thread. The line is the textures' reserve (vk_texture.cpp ps5_tex_reserve); RX_VK_FG_AUTO_ROOM_MB=<n> is
 /// another and RX_VK_FG_LEVEL_CYCLE=<seconds> goes through the steps by the clock, both for a test
 static void memory_level_tick() {
@@ -1176,7 +1183,7 @@ static void memory_level_tick() {
         const int64_t t = now_ns();
         if (!cycle_next) cycle_next = t + cycle;
         else if (t >= cycle_next) cycle_next = t + cycle, next = (level + 1) % 3, room = hos_ps5_direct_room();
-    } else if (asked++ % 120 == 0) {
+    } else if (asked++ % 60 == 0) {
         room = hos_ps5_direct_room();
         static int ups = 0;
         next = fg_by::level_held(level, room, line, &ups);
@@ -1207,17 +1214,26 @@ static void release_when_off() {
 }
 #endif
 
-bool framegen_on() {
+static bool framegen_asked() {
     static const int allow = !getenv("RX_VK_FRAMEGEN") || atoi(getenv("RX_VK_FRAMEGEN")) != 0;
-    const bool wanted = framegen_wanted(opts.framegen, allow) && !dev.offscreen && !fg.failed;
+    return framegen_wanted(opts.framegen, allow) && !dev.offscreen && !fg.failed;
+}
+
+// (asked by the display thread too, present_image's frame slots: it reads, and nothing in it waits. On the console the
+// step by the memory left and the images let go are framegen_memory_tick's, which waits for that thread)
+bool framegen_on() {
 #ifdef __PROSPERO__
-    if (wanted) memory_level_tick();
-    if (!wanted || memory_level.load(std::memory_order_relaxed) >= 2) {
-        if (fg.init) release_when_off();
-        return false;
-    }
+    if (memory_level.load(std::memory_order_relaxed) >= 2) return false;
 #endif
-    return wanted;
+    return framegen_asked();
+}
+
+void framegen_memory_tick() {
+#ifdef __PROSPERO__
+    const bool asked = framegen_asked();
+    if (asked) memory_level_tick();
+    if ((!asked || memory_level.load(std::memory_order_relaxed) >= 2) && fg.init) release_when_off();
+#endif
 }
 
 int framegen_memory_level() { return memory_level.load(std::memory_order_relaxed); }
@@ -1483,6 +1499,17 @@ void hud_free_dead() {
         }
     }
 }
+#ifdef __PROSPERO__
+/// (PS5) The HUD's copies go back to the console's memory with FSR 3.1's images (drop_size: every queue idle)
+void hud_release() {
+    std::lock_guard lk(hud.mu);
+    drop_img(hud.before), drop_img(hud.after), drop_img(hud.source);
+    for (HudState::Dead& d : hud.dead) drop_img(d.img);
+    hud.dead.clear();
+    hud.format = VK_FORMAT_UNDEFINED, hud.pw = hud.ph = hud.sw = hud.sh = 0;
+    hud.picture = VK_NULL_HANDLE, hud.tex = nullptr, hud.fresh = hud.ready = false;
+}
+#endif
 bool hud_image(VkCommandBuffer cmd, Img& i, uint32_t w, uint32_t h, VkFormat f, VkImageUsageFlags usage) {
     if (i.image) return true;
     if (!make_img(i, w, h, f, usage)) return false;

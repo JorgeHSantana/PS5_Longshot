@@ -5396,9 +5396,10 @@ void menu_init() {
     // (PS5: 1 is Auto, a frame for each of the display's refreshes. The console's 2x out of the box is the row's default
     // there (vk_menu.h), which the menu changes and the file keeps: as a variable set at every start it was forced over both)
     if (const char* e = getenv("RX_VK_FRAMEGEN_MULT")) env_override(&opts.framegen, std::min(std::max(atoi(e), 1), 8));
-    // (PS5: RX_VK_LSFG=1, from before the row had Lossless Scaling's: the row at it for this run)
-    if (const char* e = getenv("RX_VK_LSFG"); e && e[0] == '1' && fg_by::kMost >= fg_by::kLossless && framegen_lossless_file())
+#ifdef __PROSPERO__   // (RX_VK_LSFG=1, from before the row had Lossless Scaling's: the row at it for this run)
+    if (const char* e = getenv("RX_VK_LSFG"); e && e[0] == '1' && framegen_lossless_file())
         env_override(&opts.framegen_by, fg_by::kLossless);
+#endif
     if (const char* e = getenv("RX_VK_PACE")) env_override(&opts.pace, !env_value_off(e));
     if (const char* e = getenv("RX_VK_UPSCALE"))
         for (Row& r : rows)

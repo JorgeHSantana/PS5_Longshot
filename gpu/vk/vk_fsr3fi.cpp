@@ -1263,4 +1263,14 @@ VkImage made_image(uint32_t i) { return i < g.ready ? g.made[i].image : VK_NULL_
 
 void reset() { g.first_frame = true; }
 
+void release() {
+    if (g.sized) logf("vk: fsr3fi: not asked for: its images (%ux%u) let go", g.width, g.height);
+    for (Image* t : all_images()) destroy_now(*t);
+    for (auto& d : dead) destroy_now(d.second);
+    dead.clear();
+    g.sized = false, g.ready = g.general = 0;
+    g.width = g.height = g.render_width = g.render_height = 0;
+    g.first_frame = true;
+}
+
 } // namespace mkwvk::fsr3fi
