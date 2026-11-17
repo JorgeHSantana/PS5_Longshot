@@ -4,17 +4,18 @@
 
 namespace mkwvk::fg_by {
 
-// (the row's values, the options file's frame_generation_by. 0 and 1 are the PC's two. The console adds its own and its
-// row has no Auto: beside the Frame generation row's a player read the two as one. A file's 0 is kDefault there)
-enum : int { kAuto = 0, kBuiltIn = 1, kMihawk = 2, kLossless = 3 };
+// (the row's values, the options file's frame_generation_by. 0, 1 and 2 are the PC's: DLSS FG (FSR 3.1 FG where DLSS-G
+// cannot run), Built-in FG, FSR 3.1 FG. The console adds its own after them. Its row starts at Built-in FG: it has no
+// DLSS, and a file's 0 from before the row had values there is kDefault, as it played)
+enum : int { kAuto = 0, kBuiltIn = 1, kFsr3 = 2, kMihawk = 3, kLossless = 4 };
 #ifdef __PROSPERO__
 inline constexpr int kLeast = kBuiltIn, kMost = kLossless, kDefault = kMihawk;
 #else
-inline constexpr int kLeast = kAuto, kMost = kBuiltIn, kDefault = kAuto;
+inline constexpr int kLeast = kAuto, kMost = kFsr3, kDefault = kAuto;
 #endif
 
 constexpr const char* name(int by) {
-    return by == kBuiltIn ? "Built-in" : by == kMihawk ? "MihawkGen" : by == kLossless ? "Lossless Scaling" : "Auto";
+    return by == kBuiltIn ? "Built-in" : by == kFsr3 ? "FSR 3.1" : by == kMihawk ? "MihawkGen" : by == kLossless ? "Lossless Scaling" : "Auto";
 }
 
 /// Lossless Scaling's chain is asked for: at its own value only (it needs the player's own Lossless.dll)

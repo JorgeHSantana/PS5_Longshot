@@ -21,7 +21,7 @@ static_assert(kAuto == 0 && kBuiltIn == 1, "the PC's two values keep their numbe
 static_assert(kMost == kLossless, "the console's row goes up to Lossless Scaling");
 static_assert(kLeast == kBuiltIn && kDefault == kMihawk, "the console's row has no Auto: a file's 0 is the network's");
 #else
-static_assert(kMost == kBuiltIn && kLeast == kAuto && kDefault == kAuto, "the PC's row is as it was");
+static_assert(kMost == kFsr3 && kLeast == kAuto && kDefault == kAuto, "the PC's row: DLSS FG, Built-in FG, FSR 3.1 FG");
 #endif
 static_assert(!wants_lossless(kAuto) && !wants_lossless(kBuiltIn) && !wants_lossless(kMihawk) && wants_lossless(kLossless));
 static_assert(wants_network(kAuto, false) && wants_network(kMihawk, false), "the network at Auto and at its own value");
@@ -72,12 +72,12 @@ def main():
     menu = (vk / "vk_menu.cpp").read_text(encoding="utf-8")
     host = (ROOT / "host" / "hos_main.c").read_text(encoding="utf-8")
     checks = [
-        ("&opts.framegen_by, fg_by::kLeast, fg_by::kMost, 1" in menu, "the menu's row is not the console's values"),
+        ("r.lo = fg_by::kLeast" in menu, "the menu's row is not the console's values"),
         ('"Fill to %d fps"' in menu and '"%dx (game at %d fps)"' in menu,
          "the console's Frame generation values do not say what they do to the game's rate"),
         ("fg_by::level_held(level, room, line, &ups)" in framegen, "frame generation does not step down by the memory left"),
         ("release_when_off()" in framegen, "frame generation off keeps its images"),
-        ("if (!framegen_lossless_file())" in menu and "r.hi = fg_by::kMihawk" in menu,
+        ("framegen_lossless_file() ? fg_by::kMost : fg_by::kMihawk" in menu,
          "without a Lossless.dll the row still offers Lossless Scaling"),
         ("atoi(eq + 1) < fg_by::kLeast) opts.framegen_by = fg_by::kDefault" in menu,
          "a file's Auto is not the network's on the console"),
@@ -85,7 +85,7 @@ def main():
         ("if (!fg_by::wants_lossless(fg.by)) return false;" in framegen,
          "Lossless Scaling's chain is not asked for by the row"),
         ("fg.by == by" in framegen, "a change of the row does not make the generators again"),
-        ("note_maker(flow ? FgMaker::BuiltIn : who)" in framegen, "Auto's frames by the console's generators are not noted"),
+        ("note_maker(fsr ? FgMaker::Fsr3 : flow ? FgMaker::BuiltIn : who)" in framegen, "Auto's frames by the console's generators are not noted"),
         ('{"RX_VK_FRAMEGEN_MULT", "2"}' not in host, "2x is still forced at every start on the console"),
     ]
     bad = [why for ok, why in checks if not ok]
