@@ -197,6 +197,7 @@ inline constexpr Entry kpt_BR[] = {
     {"Frame generation", "Geração de quadros"},
     {"Frame generation and latency", "Geração de quadros e latência"},
     {"Frame generation by", "Geração de quadros por"},
+    {"The console's memory is very short: no frames are made until there is memory to spare again.", "A memória do console está muito curta: a geração de quadros fica desligada até voltar a sobrar memória."},
     {"The console's memory is short: the built-in one makes the frames until there is memory to spare again.", "A memória do console está curta: a integrada gera os quadros até voltar a sobrar memória."},
     {"Fill to %d fps", "Completar até %d fps"},
     {"%dx (game at %d fps)", "%dx (jogo a %d fps)"},

@@ -28,8 +28,15 @@ static_assert(wants_network(kAuto, false) && wants_network(kMihawk, false), "the
 static_assert(!wants_network(kBuiltIn, false) && !wants_network(kBuiltIn, true), "Built-in: neither of the two");
 static_assert(!wants_network(kLossless, true), "never the network and the chain at once");
 static_assert(wants_network(kLossless, false), "no Lossless.dll: the network's frames, not none");
-static_assert(!auto_short(false, 1025, 1024) && auto_short(false, 1023, 1024), "memory: short under the line");
-static_assert(auto_short(true, 2047, 1024) && !auto_short(true, 2048, 1024), "memory: to spare again only at twice the line");
+static_assert(level_next(0, 1024, 1024) == 0 && level_next(0, 1023, 1024) == 1, "down to the light one under the line");
+static_assert(level_next(1, 512, 1024) == 1 && level_next(1, 511, 1024) == 2, "down to none under half the line");
+static_assert(level_next(0, 100, 1024) == 2, "very short at once: none, not a step at a time");
+static_assert(level_next(2, 1023, 1024) == 2 && level_next(2, 1024, 1024) == 1, "up from none at the line, to the light one");
+static_assert(level_next(2, 9999, 1024) == 1, "up a step at a time");
+static_assert(level_next(1, 2047, 1024) == 1 && level_next(1, 2048, 1024) == 0, "up to the row's generator at twice the line");
+// (no going back and forth: what a step up takes again leaves it above the line it would go down at)
+static_assert(level_next(1, 1024 - 256, 1024) == 1, "the frames' images made again (256 of 1024) do not turn it off again");
+static_assert(level_next(0, 2048 - 130, 1024) == 0, "a generator made again does not make it light again");
 int main() { return 0; }
 """
 
@@ -52,7 +59,8 @@ def main():
         ("&opts.framegen_by, fg_by::kLeast, fg_by::kMost, 1" in menu, "the menu's row is not the console's values"),
         ('"Fill to %d fps"' in menu and '"%dx (game at %d fps)"' in menu,
          "the console's Frame generation values do not say what they do to the game's rate"),
-        ("fg_by::auto_short(by_short, room, line)" in framegen, "memory short does not leave the frames to the renderer's own"),
+        ("fg_by::level_next(level, room, line)" in framegen, "frame generation does not step down by the memory left"),
+        ("release_when_off()" in framegen, "frame generation off keeps its images"),
         ("atoi(eq + 1) < fg_by::kLeast) opts.framegen_by = fg_by::kDefault" in menu,
          "a file's Auto is not the network's on the console"),
         ('"MihawkGen FG"' in menu and '"Lossless Scaling FG"' in menu, "the console's generators have no name in the menu"),

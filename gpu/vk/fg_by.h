@@ -27,11 +27,16 @@ constexpr bool wants_network(int by, bool lossless_there) {
     return by == kAuto || by == kMihawk || (by == kLossless && !lossless_there);
 }
 
-/// The console's two generators while memory is to spare, the renderer's own (it holds no images of its own) when it
-/// is short, whichever the row names. was: as it was; room: the console's free memory; line: what is kept for the game (the textures' reserve).
-/// Short under the line and to spare again only at twice it, so it does not go back and forth at the line
-constexpr bool auto_short(bool was, unsigned long long room, unsigned long long line) {
-    return was ? room < line * 2 : room < line;
+/// Frame generation by the memory left on the console, three steps: 0 the row's generator, 1 the renderer's own (it holds
+/// no images of its own: the light one), 2 none (its frames' images are let go). level: as it is; room: the console's free
+/// memory; line: what is kept for the game (the textures' reserve). Down to 1 under the line and to 2 under half of it;
+/// up from 2 at the line and from 1 at twice the line, a step at a time: what a step up takes again (the frames' images,
+/// about a quarter of the line at 3840x2160; a generator's, less) leaves it above the line it would go down at
+constexpr int level_next(int level, unsigned long long room, unsigned long long line) {
+    if (room < line / 2) return 2;
+    if (level >= 2) return room >= line ? 1 : 2;
+    if (level == 1) return room >= line * 2 ? 0 : 1;
+    return room < line ? 1 : 0;
 }
 
 }   // namespace mkwvk::fg_by

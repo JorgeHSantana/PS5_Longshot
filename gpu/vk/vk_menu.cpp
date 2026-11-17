@@ -1067,7 +1067,9 @@ MENU_HINTS(hn_gpu, 0, "The best dedicated GPU.")
 /// Frame generation: how many frames are made for each of the game's
 const char* hn_framegen(int v, int variant) {
 #ifdef __PROSPERO__   // (the console: what each value does to the game's own rate there, as its name says: tx_framegen)
+    if (v >= 1 && variant == 1) return "The console's memory is very short: no frames are made until there is memory to spare again.";
     if (variant > 0) return nullptr;
+    if (v >= 1 && variant < 0 && framegen_memory_level() >= 2) return "The console's memory is very short: no frames are made until there is memory to spare again.";
     if (v == 1) return "The game runs at its own rate, and frames are made only for the display's refreshes it does not reach: the least input delay.";
     if (v >= 2) {
         static char h[9][160];
