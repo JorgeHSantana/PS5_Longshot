@@ -939,6 +939,10 @@ bool create_swapchain(uint32_t width, uint32_t height) {
     // and 4x ask for that many over the surface's least (an NVIDIA surface: 5 and 6 images); a set the chain cannot hold is
     // shown one at a time as before
     if (swapchain_framegen() >= 3) ci.minImageCount = std::max(ci.minImageCount, caps.minImageCount + (uint32_t)swapchain_framegen());
+    // (PS5) RX_VK_SWAP_IMAGES=<n>: that many images, within the surface's bounds. With FIFO and frame generation the
+    // presents come as fast as the display takes them, so the queue stays full: every image past the one on screen and
+    // the one being drawn is a frame waiting, a refresh of delay each (the delay meter: vk_framegen.cpp display_main)
+    if (const char* e = getenv("RX_VK_SWAP_IMAGES")) ci.minImageCount = std::max(caps.minImageCount, (uint32_t)std::max(atoi(e), 1));
     if (caps.maxImageCount) ci.minImageCount = std::min(ci.minImageCount, caps.maxImageCount);
     ci.imageFormat = fmt.format;
     ci.imageColorSpace = fmt.colorSpace;
