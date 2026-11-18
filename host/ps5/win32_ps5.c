@@ -1226,7 +1226,11 @@ static void *cpu_meter(void *unused) {
             pthread_mutex_lock(&window_lock);
             const uint64_t kept = (uint64_t)free_count * UNIT, ahead = (uint64_t)(block_end - block_next);
             pthread_mutex_unlock(&window_lock);
-            if (getenv("HOS_PS5_ZERO_SCAN")) {
+            /* (HOS_PS5_ZERO_SCAN=<n>: every n of the meter's 5 s, for a session of play: the read holds the window's lock
+               64 MiB at a time, about 190 ms in all with 5.5 GiB backed) */
+            static int zero_tick;
+            const char *zero_scan = getenv("HOS_PS5_ZERO_SCAN");
+            if (zero_scan && zero_tick++ % (atoi(zero_scan) > 1 ? atoi(zero_scan) : 1) == 0) {
                 const double z0 = now_ms();
                 uint64_t ahead = 0;
                 const uint64_t zero = zero_units_now(&ahead);
