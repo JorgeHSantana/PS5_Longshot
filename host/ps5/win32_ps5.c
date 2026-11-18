@@ -1292,12 +1292,15 @@ static void *cpu_meter(void *unused) {
     return NULL;
 }
 void hos_ps5_cpu_meter(void) {
-#ifdef PS5_HEAP_LARGE   /* (HOS_PS5_HEAP_LARGE_KB=<n>: the platform heap serves blocks of n KiB or more from arenas of their
-                           own, so the small ones that stay do not hold the room of the large ones freed beside them) */
+#ifdef PS5_HEAP_LARGE   /* (the platform heap serves blocks of 64 KiB or more from arenas of their own, so the small ones
+                           that stay do not hold the room of the large ones freed beside them: Sacred Meadow, 150 s, 558
+                           and 570 MiB mapped for 366 in use where one set of arenas has 780 and 808 for 363.
+                           HOS_PS5_HEAP_LARGE_KB=<n> is another size, 0 none) */
     const char *large = getenv("HOS_PS5_HEAP_LARGE_KB");
-    if (large && atoi(large) > 0) {
-        ps5_heap_large_from((size_t)atoi(large) << 10);
-        fprintf(stderr, "[ps5] heap: blocks of %d KiB or more are served from arenas of their own\n", atoi(large));
+    const int large_kb = large ? atoi(large) : 64;
+    if (large_kb > 0) {
+        ps5_heap_large_from((size_t)large_kb << 10);
+        fprintf(stderr, "[ps5] heap: blocks of %d KiB or more are served from arenas of their own\n", large_kb);
     }
 #endif
     const char *e = getenv("HOS_PS5_CPU");
