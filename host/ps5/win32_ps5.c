@@ -1191,6 +1191,7 @@ static uint64_t zero_units_now(uint64_t *ahead) {
 }
 
 /* ---- HOS_PS5_CPU=1: the whole process's CPU use every 5 s (every thread, the ones the sampler cannot see too) ---- */
+static int heap_sampled;   /* (HOS_PS5_HEAP_SAMPLE_KB: the platform heap records who asked for a block in each so many KiB) */
 #include <sys/resource.h>
 static void *cpu_meter(void *unused) {
     (void)unused;
@@ -1265,6 +1266,27 @@ static void *cpu_meter(void *unused) {
                 (unsigned long long)(committed_bytes >> 20), (unsigned long long)(heap.mapped_bytes >> 20),
                 (unsigned long long)(heap.peak_bytes >> 20), (long long)(stack_bytes >> 20), (long long)stack_count,
                 (long long)(sceKernelGetDirectMemorySize() >> 20), (unsigned long long)(largest >> 20));
+#ifdef PS5_HEAP_SAMPLE   /* (HOS_PS5_HEAP_SAMPLE_KB=<n>: who holds the heap's blocks, the largest stacks every 30 s) */
+        static int sample_tick;
+        if (heap_sampled && ++sample_tick % 6 == 0) {
+            static struct ps5_heap_sample_group groups[32];
+            struct ps5_heap_sample_totals totals;
+            const unsigned got = ps5_heap_sample_groups(groups, 32, &totals);
+            fprintf(stderr, "[ps5] heap sample: %llu MiB live in %u records of %u stacks at %u s (one each %llu KiB; %llu not "
+                    "recorded); ps5_heap_malloc is at %p\n", (unsigned long long)(totals.bytes >> 20), totals.samples,
+                    totals.groups, totals.seconds, (unsigned long long)(totals.every >> 10), totals.dropped,
+                    (void *)ps5_heap_malloc);
+            for (unsigned g = 0; g < got; g++) {
+                char line[512];
+                int n = 0;
+                for (unsigned i = 0; i < groups[g].depth && n < (int)sizeof line - 20; i++)
+                    n += snprintf(line + n, sizeof line - n, " %llx", (unsigned long long)groups[g].pcs[i]);
+                fprintf(stderr, "[ps5] heap sample %u at %u s: %llu KiB in %u, made from %u to %u s:%s\n", g + 1, totals.seconds,
+                        (unsigned long long)(groups[g].bytes >> 10), groups[g].samples, groups[g].first_second,
+                        groups[g].last_second, line);
+            }
+        }
+#endif
         before = now, t0 = t;
     }
     return NULL;
@@ -1272,6 +1294,10 @@ static void *cpu_meter(void *unused) {
 void hos_ps5_cpu_meter(void) {
     const char *e = getenv("HOS_PS5_CPU");
     if (!e || *e != '1') return;
+#ifdef PS5_HEAP_SAMPLE
+    const char *s = getenv("HOS_PS5_HEAP_SAMPLE_KB");
+    if (s && atoi(s) > 0) heap_sampled = ps5_heap_sample_start((size_t)atoi(s) << 10);
+#endif
     pthread_t t;
     if (pthread_create(&t, NULL, cpu_meter, NULL) == 0) pthread_detach(t);
 }
