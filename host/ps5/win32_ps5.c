@@ -1292,6 +1292,14 @@ static void *cpu_meter(void *unused) {
     return NULL;
 }
 void hos_ps5_cpu_meter(void) {
+#ifdef PS5_HEAP_LARGE   /* (HOS_PS5_HEAP_LARGE_KB=<n>: the platform heap serves blocks of n KiB or more from arenas of their
+                           own, so the small ones that stay do not hold the room of the large ones freed beside them) */
+    const char *large = getenv("HOS_PS5_HEAP_LARGE_KB");
+    if (large && atoi(large) > 0) {
+        ps5_heap_large_from((size_t)atoi(large) << 10);
+        fprintf(stderr, "[ps5] heap: blocks of %d KiB or more are served from arenas of their own\n", atoi(large));
+    }
+#endif
     const char *e = getenv("HOS_PS5_CPU");
     if (!e || *e != '1') return;
 #ifdef PS5_HEAP_SAMPLE
