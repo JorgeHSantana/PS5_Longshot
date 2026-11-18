@@ -45,6 +45,7 @@
 #include "vk_dlss.h"
 #include "vk_framegen.h"   // (Frame generation by: who makes the frames now, framegen_maker)
 #include "fg_by.h"         // (PS5: the row's two more values)
+#include "mem_first.h"     // (PS5: the When memory runs short row)
 #include "vk_bug_report.h"   // (the Gameplay tab's Bug report: what it writes, and how)
 #include "../../host/hos_wide_size.h"   // (the widescreen picture's size, as host/hos_main.c works it out)
 #include "../../host/audio_output_devices.h"
@@ -1168,6 +1169,11 @@ const char* framegen_maker_name() {
 /// FG (AMD FSR 3.1's frame interpolation, vk_fsr3fi.cpp asked); DLSS FG with RX_VK_DLSS_FG=1.
 /// Who makes the frames now (the game's own menus give DLSS-G nothing to make them from) is the row's line and the FPS
 /// counter's (framegen_maker_name), not the choice's name
+#ifdef __PROSPERO__
+const char* tx_memory_first(int v) {
+    return v == mem_first::kFramegen ? "Frame generation first" : "Textures first";
+}
+#endif
 const char* tx_framegen_by(int v) {
 #ifdef __PROSPERO__   // (the console's row: Built-in FG, FSR 3.1 FG, MihawkGen, Lossless Scaling; no DLSS there. fg_by.h)
     return v == fg_by::kMihawk ? "MihawkGen" : v == fg_by::kLossless ? "Lossless Scaling" : v == fg_by::kBuiltIn ? "Built-in FG" : "FSR 3.1 FG";
@@ -1635,6 +1641,10 @@ Row rows[] = {
     {TAB_GRAPHICS, "GPU and memory", nullptr, 0, 0, 0, nullptr, nullptr, nullptr, false, true, -1, true},
     {TAB_GRAPHICS, "GPU device", &opts.gpu_device, 0, 8, 1, tx_gpu,
      "Which graphics card the game runs on. Applies after a restart.", hn_gpu, true, true},
+#ifdef __PROSPERO__   // (the console's memory is one pool for the game, the textures and the frames made: mem_first.h)
+    {TAB_GRAPHICS, "When memory runs short", &opts.memory_first, 0, 1, 1, tx_memory_first,
+     "What gives way first as the console's free memory runs short: the sharpness of new textures, or frame generation (the built-in one first, then off). The other follows if memory keeps falling. Changes at once.", nullptr, false, true},
+#endif
     // (no Mesh shaders row: changing it translated every shader again at the next start, for nothing a player gains. A launch
     // switch now, RX_VK_MESH_SHADERS: gpu/vk/mesh_mode.h)
 

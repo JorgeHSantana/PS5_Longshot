@@ -21,7 +21,7 @@ GRAPHICS = [
     ("Screen", ["Fullscreen", "Fullscreen monitor", "V-Sync", "Window scaling filter", "CRT filter", "CRT lines", "Ultrawide menus"]),
     ("HDR", ["HDR", "HDR paper white", "HDR peak brightness", "HDR contrast", "HDR tone mapper"]),
     ("Detail", ["Anisotropic filtering", "Shadow resolution"]),
-    ("GPU and memory", ["GPU device"]),
+    ("GPU and memory", ["GPU device", "When memory runs short"]),
 ]
 
 

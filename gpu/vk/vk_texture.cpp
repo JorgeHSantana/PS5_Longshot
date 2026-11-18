@@ -36,6 +36,7 @@
 
 #include "vk_texture.h"
 #include "tex_press.h"
+#include "mem_first.h"
 #include "vk_menu.h"
 #include "vk_draw.h"
 #include "vk_programs.h"
@@ -93,8 +94,11 @@ static std::atomic<uint64_t> ps5_pressed_n{0}, ps5_restored_n{0};
 // the steps go by: what is free, or with RX_VK_TEX_PRESS_CYCLE=<seconds> a round of all the steps by the clock (own size,
 // 512, 256, 128 and back up), to see the textures shrink and come back on a console with memory to spare
 static uint64_t ps5_press_line() {
-    static const uint64_t v = getenv("RX_VK_TEX_PRESS_ROOM_MB") ? (uint64_t)atoll(getenv("RX_VK_TEX_PRESS_ROOM_MB")) << 20 : ps5_tex_reserve();
-    return v;
+    // (RX_VK_TEX_PRESS_ROOM_MB is the line itself, for a test; without it the reserve, or half of it when frame generation
+    // is the one to give way first: the menu's row, read each time)
+    static const uint64_t set = getenv("RX_VK_TEX_PRESS_ROOM_MB") ? (uint64_t)atoll(getenv("RX_VK_TEX_PRESS_ROOM_MB")) << 20 : 0;
+    static const uint64_t reserve = ps5_tex_reserve();
+    return set ? set : mem_first::tex_line(opts.memory_first, reserve);
 }
 static uint64_t ps5_press_room() {
     static const int cycle = getenv("RX_VK_TEX_PRESS_CYCLE") ? std::max(1, atoi(getenv("RX_VK_TEX_PRESS_CYCLE"))) : 0;
