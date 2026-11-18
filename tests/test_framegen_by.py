@@ -76,6 +76,8 @@ def main():
     host = (ROOT / "host" / "hos_main.c").read_text(encoding="utf-8")
     checks = [
         ("r.lo = fg_by::kLeast" in menu, "the menu's row is not the console's values"),
+        ("if (framegen_memory_level() >= 2) return none;" in menu[menu.index("const char* hn_framegen_by("):],
+         "the row's line names a generator while memory keeps frame generation off"),
         ("fsr3fi::release();" in framegen[framegen.index("void drop_size() {"):framegen.index("bool by_short")],
          "FSR 3.1's images stay in the console's memory after the row left it"),
         ("release_when_off" not in framegen[framegen.index("bool framegen_on() {"):framegen.index("void framegen_memory_tick() {")]

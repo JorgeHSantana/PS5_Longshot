@@ -1229,8 +1229,13 @@ const char* hn_framegen_by(int v, int variant) {
     v = std::clamp(v, (int)fg_by::kLeast, (int)fg_by::kMost);
     if (variant == 0) return ps5[v];
     if (variant == 1) return v == fg_by::kBuiltIn ? nullptr : "The console's memory is short: the built-in one makes the frames until there is memory to spare again.";
-    if (variant > 1) return variant == 2 ? missing[v] : nullptr;
-    if (v == fg_by::kBuiltIn || opts.framegen < 1) return ps5[v];
+    // (off for want of memory, vk_framegen.cpp memory_level 2: whichever generator the row names makes nothing, and the line
+    // said the built-in one did. The Frame generation row's own line says the same)
+    static const char* const none = "The console's memory is very short: no frames are made until there is memory to spare again.";
+    if (variant > 1) return variant == 2 ? missing[v] : variant == 3 ? none : nullptr;
+    if (opts.framegen < 1) return ps5[v];
+    if (framegen_memory_level() >= 2) return none;
+    if (v == fg_by::kBuiltIn) return ps5[v];
     return framegen_by_short() ? "The console's memory is short: the built-in one makes the frames until there is memory to spare again." : missing[v] && framegen_by_missing() ? missing[v] : ps5[v];
 #endif
     static const char* const t[] = {
