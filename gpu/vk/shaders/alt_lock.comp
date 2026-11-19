@@ -1,0 +1,55 @@
+#version 450
+// (PS5, RX_VK_ALT_BLEND=4) The part of the temporal engine's colour that goes back and forth from one frame to the next,
+// estimated over several frames and taken off.
+// alt_blend.comp asks whether a texel is at the frame before last's value again. Where the water is close and its ripples
+// and glints change with the engine's jitter, it is not: the frame before last's differs by as much as the last one's, the
+// rule finds no back-and-forth and the water flickers there, standing still too (measured at the castle moat: 300 to 500
+// 8x8 blocks alternating at one camera angle with modes 1, 2 and 3, against 0 to 8 at another).
+// Here each texel keeps a running mean of sign * (this frame - the last one) / 2, sign +1 on even frames and -1 on odd
+// ones: a colour that is base + sign * a gives a every frame, and anything that does not keep step with the frame's parity
+// (a ripple, a jitter, the camera) averages towards nothing. `est` holds that mean (rgb) and the running mean of the
+// differences' size (a): their ratio is how much of the change keeps step, 1 for a pure back-and-forth, and the estimate
+// is taken off the colour by that share (none under 0.5, all of it from 0.8). `prev` holds the last frame's colour as it
+// came. Both are read and written at the texel's own place.
+// pc.guard: only where the other state (the colour less twice the estimate) lies outside this frame's 3x3 neighbourhood,
+// as alt_blend.comp's mode 2 (the engine's jitter alternates too along an edge, towards a neighbour's value).
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0, rgba16f) uniform image2D cur;
+layout(binding = 1, rgba16f) uniform image2D prev;
+layout(binding = 2, rgba16f) uniform image2D est;
+layout(push_constant) uniform P { ivec2 size; int have; float sign_; float rate; float strength; float floor_; int guard; } pc;
+float most(vec3 v) { return max(v.r, max(v.g, v.b)); }
+void main() {
+    const ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, pc.size))) return;
+    const vec4 c = imageLoad(cur, g);
+    const vec3 p = imageLoad(prev, g).rgb;
+    imageStore(prev, g, c);
+    if (pc.have < 1) {
+        imageStore(est, g, vec4(0.0));
+        return;
+    }
+    const vec4 was = imageLoad(est, g);
+    const vec3 x = pc.sign_ * 0.5 * (c.rgb - p);
+    const vec3 e = mix(was.rgb, x, pc.rate);
+    const float m = mix(was.a, most(abs(x)), pc.rate);
+    imageStore(est, g, vec4(e, m));
+    if (pc.have < 4) return;
+    const float amp = most(abs(e));
+    if (amp <= pc.floor_) return;
+    float w = clamp((amp / max(m, 1e-5) - 0.5) / 0.3, 0.0, 1.0);
+    if (w <= 0.0) return;
+    if (pc.guard != 0) {
+        vec3 lo = c.rgb, hi = c.rgb;
+        for (int dy = -1; dy <= 1; dy++)
+            for (int dx = -1; dx <= 1; dx++) {
+                const vec3 n = imageLoad(cur, clamp(g + ivec2(dx, dy), ivec2(0), pc.size - 1)).rgb;
+                lo = min(lo, n), hi = max(hi, n);
+            }
+        const vec3 other = c.rgb - 2.0 * pc.sign_ * e;
+        const float outside = most(max(lo - other, other - hi));
+        w *= clamp((outside - pc.floor_) / max(2.0 * amp, 1e-5) * 4.0, 0.0, 1.0);
+        if (w <= 0.0) return;
+    }
+    imageStore(cur, g, vec4(max(c.rgb - pc.sign_ * e * (w * pc.strength), vec3(0.0)), c.a));
+}

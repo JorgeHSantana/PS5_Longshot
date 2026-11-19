@@ -9,7 +9,21 @@ comp = (root / "gpu/vk/shaders/alt_blend.comp").read_text()
 spv = (root / "gpu/vk/shaders/alt_blend_comp_spv.h").read_text()
 fn = src[src.index("void alt_blend("):]
 fn = fn[:fn.index("\n}\n")]
+lock = (root / "gpu/vk/shaders/alt_lock.comp").read_text()
+lock_spv = (root / "gpu/vk/shaders/alt_lock_comp_spv.h").read_text()
+lf = src[src.index("static void alt_lock("):]
+lf = lf[:lf.index("\n}\n")]
 checks = {
+    "mode 4 is alt_lock's": "if (mode == 4) {" in fn and "alt_lock(cmd, rw, rh, reset, strength, floor_);" in fn,
+    "mode 4: the sign is the frame's parity": "(frame & 1) ? -1.0f : 1.0f" in lf,
+    "mode 4: history starts over at a new size, a reset or a frame left out": "if (fresh || reset || frame != s.alt_frame + 1) s.alt_have = 0;" in lf,
+    "mode 4: the push constants are 32 bytes on both sides": "types, 3, 32," in lf and "ivec2 size; int have; float sign_; float rate; float strength; float floor_; int guard;" in lock,
+    "mode 4: the last colour is kept as it came": lock.index("imageStore(prev, g, c);") < lock.index("if (pc.have < 1)"),
+    "mode 4: the estimate is the running mean of sign times half the difference": "const vec3 x = pc.sign_ * 0.5 * (c.rgb - p);" in lock and "const vec3 e = mix(was.rgb, x, pc.rate);" in lock,
+    "mode 4: it is weighed by how much of the change keeps step": "clamp((amp / max(m, 1e-5) - 0.5) / 0.3, 0.0, 1.0)" in lock,
+    "mode 4: nothing is taken off before four frames": "if (pc.have < 4) return;" in lock,
+    "mode 4: the estimate is taken off with the frame's sign": "c.rgb - pc.sign_ * e * (w * pc.strength)" in lock,
+    "mode 4: the header is its shader's": "ALT_LOCK_COMP_SPV" in lock_spv,
     "off without the switch": "if (mode <= 0) return;" in fn,
     "on the console it is on at 2 without the switch, elsewhere off": "constexpr int kDefault = 2;" in fn and "constexpr int kDefault = 0;" in fn and ": kDefault;" in fn,
     "history starts over at a new size, a reset or a frame left out": "if (fresh || reset || frame != s.alt_frame + 1) s.alt_have = 0;" in fn,

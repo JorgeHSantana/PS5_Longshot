@@ -90,6 +90,7 @@
 #include "shaders/dlss_out_rgba_comp_spv.h"
 #include "shaders/dlss_prep_comp_spv.h"
 #include "shaders/alt_blend_comp_spv.h"
+#include "shaders/alt_lock_comp_spv.h"
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
 namespace mkwvk {
@@ -209,6 +210,9 @@ struct State {
     VkDescriptorSetLayout alt_set = VK_NULL_HANDLE;
     VkPipelineLayout alt_layout = VK_NULL_HANDLE;
     VkPipeline alt = VK_NULL_HANDLE;
+    VkDescriptorSetLayout lock_set = VK_NULL_HANDLE;   // (RX_VK_ALT_BLEND=4, alt_lock.comp)
+    VkPipelineLayout lock_layout = VK_NULL_HANDLE;
+    VkPipeline lock = VK_NULL_HANDLE;
     VkDescriptorSetLayout prep_set = VK_NULL_HANDLE, out_set = VK_NULL_HANDLE;
     VkPipelineLayout prep_layout = VK_NULL_HANDLE, out_layout = VK_NULL_HANDLE;
     VkPipeline prep = VK_NULL_HANDLE, out = VK_NULL_HANDLE;
@@ -1379,7 +1383,59 @@ bool route_told(State& s, const TemporalEngine* e, bool pre) {
     return changed && (changes++ < 20 || changes % 600 == 0);
 }
 
-/// (RX_VK_ALT_BLEND=0, 1, 2 or 3: 2 on the PS5 and 0 elsewhere without it) The engine's colour evened out where it goes back and forth from one frame
+/// (RX_VK_ALT_BLEND=4, shaders/alt_lock.comp) The part of the colour that keeps step with the frame's parity, estimated
+/// over several frames (a running mean at RX_VK_ALT_BLEND_RATE, 0.25) and taken off: it holds where the water's ripples
+/// and glints change from frame to frame and alt_blend.comp's rule finds no back-and-forth. The two history images are
+/// the last frame's colour and the estimate. RX_VK_ALT_BLEND_GUARD=0: also where the other state is within the 3x3
+/// neighbourhood
+static void alt_lock(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, bool reset, float strength, float floor_) {
+    static const float rate = std::clamp(getenv("RX_VK_ALT_BLEND_RATE") ? (float)atof(getenv("RX_VK_ALT_BLEND_RATE")) : 0.25f, 0.01f, 1.0f);
+    static const int guard = getenv("RX_VK_ALT_BLEND_GUARD") ? atoi(getenv("RX_VK_ALT_BLEND_GUARD")) != 0 : 1;
+    State& s = st();
+    static bool failed = false;
+    if (failed || !s.color.image) return;
+    if (!s.lock) {
+        const VkDescriptorType I = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+        const VkDescriptorType types[3] = {I, I, I};
+        if (!make_pipeline(BUILTIN_SPV_ARGS(ALT_LOCK_COMP_SPV), types, 3, 32, s.lock_set, s.lock_layout, s.lock)) {
+            failed = true;
+            logf("vk: alternation blend (RX_VK_ALT_BLEND=4): its pipeline was not made; off");
+            return;
+        }
+        logf("vk: alternation blend on (RX_VK_ALT_BLEND=4): the alternating part estimated at rate %.3f and taken off, strength %.2f, "
+             "floor %.4f, neighbourhood test %s, %ux%u", rate, strength, floor_, guard ? "on" : "off", s.color.width, s.color.height);
+    }
+    const bool fresh = !s.alt_hist[0].image || s.alt_hist[0].width != s.color.width || s.alt_hist[0].height != s.color.height;
+    for (uint32_t i = 0; i < 2; i++)
+        if (!make_image(cmd, s.alt_hist[i], VK_FORMAT_R16G16B16A16_SFLOAT, s.color.width, s.color.height)) {
+            failed = true;
+            logf("vk: alternation blend (RX_VK_ALT_BLEND=4): no memory for its two history images; off");
+            return;
+        }
+    const uint64_t frame = texture_frame_no();
+    if (fresh || reset || frame != s.alt_frame + 1) s.alt_have = 0;
+    s.alt_frame = frame;
+    // (sign: +1 on even frames, -1 on odd ones; have: frames kept in a row, the estimate used from the fourth)
+    struct { int32_t w, h, have; float sign, rate, strength, floor_; int32_t guard; } pc{(int32_t)rw, (int32_t)rh, s.alt_have, (frame & 1) ? -1.0f : 1.0f, rate, strength, floor_, guard};
+    const VkDescriptorImageInfo info[3] = {{VK_NULL_HANDLE, s.color.view, VK_IMAGE_LAYOUT_GENERAL},
+                                           {VK_NULL_HANDLE, s.alt_hist[0].view, VK_IMAGE_LAYOUT_GENERAL},
+                                           {VK_NULL_HANDLE, s.alt_hist[1].view, VK_IMAGE_LAYOUT_GENERAL}};
+    VkWriteDescriptorSet w[3]{};
+    for (uint32_t i = 0; i < 3; i++) {
+        w[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        w[i].dstBinding = i, w[i].descriptorCount = 1, w[i].pImageInfo = &info[i];
+        w[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    }
+    full_barrier(cmd);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.lock);
+    vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.lock_layout, 0, 3, w);
+    vkCmdPushConstants(cmd, s.lock_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
+    vkCmdDispatch(cmd, (rw + 7) / 8, (rh + 7) / 8, 1);
+    full_barrier(cmd);
+    s.alt_have = std::min(s.alt_have + 1, 8);
+}
+
+/// (RX_VK_ALT_BLEND=0, 1, 2, 3 or 4: 2 on the PS5 and 0 elsewhere without it) The engine's colour evened out where it goes back and forth from one frame
 /// to the next (shaders/alt_blend.comp): OoT's water and window glass take turns between two states, which the console's
 /// own upscale network averages away and AMD FSR 3.1 does not. After the inputs pass, before the engine. 2: only where the
 /// last frame's value is outside this frame's 3x3 neighbourhood (leaves a camera jitter's edges alone). 3: 2 with the two
@@ -1396,6 +1452,10 @@ void alt_blend(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, bool reset) {
     if (mode <= 0) return;
     static const float strength = std::clamp(getenv("RX_VK_ALT_BLEND_STRENGTH") ? (float)atof(getenv("RX_VK_ALT_BLEND_STRENGTH")) : 1.0f, 0.0f, 1.0f);
     static const float floor_ = std::clamp(getenv("RX_VK_ALT_BLEND_FLOOR") ? (float)atof(getenv("RX_VK_ALT_BLEND_FLOOR")) : 0.004f, 0.0f, 1.0f);
+    if (mode == 4) {   // (the alternating part estimated over several frames: alt_lock.comp)
+        alt_lock(cmd, rw, rh, reset, strength, floor_);
+        return;
+    }
     State& s = st();
     static bool failed = false;
     if (failed || !s.color.image || !s.motion.image) return;
