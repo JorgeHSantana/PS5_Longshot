@@ -71,6 +71,8 @@ SW(HOS_INPUT_BACKGROUND, player, bool, "the menu's Controller in background row 
 SW(HOS_INPUT_EXCLUSIVE, diag, bool, "off: the player's devices count during a script", "During an input script, the player's devices are ignored until 5 s after its last press.")
 SW(HOS_INPUT_FRAME_CLOCK, diag, bool, "off: script time is the wall clock", "The input script's time runs at 60 game frames a second instead of the wall clock.")
 SW(HOS_INPUT_LIVE, diag, string, "no file polled", "A file a test appends press lines and ! commands to, read every 30 ms.")
+SW(HOS_INPUT_RECORD, diag, string, "nothing written", "A file the player's buttons and sticks are written to as they change, to be given back by HOS_INPUT_REPLAY.")
+SW(HOS_INPUT_REPLAY, diag, string, "no tape", "A file written by HOS_INPUT_RECORD, given back to the game at the same times: a test run that plays as the player did.")
 SW(HOS_INPUT_SCRIPT, diag, string, "no script", "A list of timed button presses fed to the game, for test runs.")
 SW(HOS_INPUT_SCRIPT_BACKGROUND, diag, bool, "off", "Does nothing any more: only logs that it is no longer needed.")
 SW(HOS_KEEP_DEAD_OBJECTS, kill, bool, "off: finalized sync objects are buried and freed 30 s later", "Finalized sync objects are never buried or freed.")

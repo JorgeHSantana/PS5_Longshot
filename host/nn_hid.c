@@ -30,6 +30,7 @@
 #include "hos_paths.h"
 #include "options_path.h"
 #include "control.h"
+#include "input_tape.h"   /* (ps5 fork) HOS_INPUT_RECORD, HOS_INPUT_REPLAY: the player's play as a test run */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1176,6 +1177,7 @@ static void npad_states(Ctx *c) {
     }
     if (connected) {
         read_input(&buttons, &taps, stick);
+        input_tape(&buttons, stick, script_elapsed_ms(hos_now_ns()), script_frame_clock);
         uint64_t axes = 0;
         uint64_t flight = 0;
         int height = 0;

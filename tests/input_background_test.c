@@ -132,6 +132,7 @@ void rx_set_screenshot_ms(int64_t ms) { (void)ms; commands++; }
 void rx_request_rdoc_capture(int frames) { (void)frames; commands++; }
 void rx_flash_dark_arm(void) { commands++; }
 
+#include "../host/input_tape.h"   /* (the tape npad_states feeds: production, off with no switch set) */
 #include "input_actual.inc"
 
 static void packet(uint64_t buttons, int32_t lx, int32_t ly, int32_t rx) {
