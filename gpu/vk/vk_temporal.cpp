@@ -1379,13 +1379,18 @@ bool route_told(State& s, const TemporalEngine* e, bool pre) {
     return changed && (changes++ < 20 || changes % 600 == 0);
 }
 
-/// (PS5, RX_VK_ALT_BLEND=1 or 2; off without it) The engine's colour evened out where it goes back and forth from one frame
+/// (RX_VK_ALT_BLEND=0, 1 or 2: 2 on the PS5 and 0 elsewhere without it) The engine's colour evened out where it goes back and forth from one frame
 /// to the next (shaders/alt_blend.comp): OoT's water and window glass take turns between two states, which the console's
 /// own upscale network averages away and AMD FSR 3.1 does not. After the inputs pass, before the engine. 2: only where the
 /// last frame's value is outside this frame's 3x3 neighbourhood (leaves a camera jitter's edges alone).
 /// RX_VK_ALT_BLEND_STRENGTH=<0..1> (1), RX_VK_ALT_BLEND_FLOOR=<difference> (0.004)
 void alt_blend(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, bool reset) {
-    static const int mode = getenv("RX_VK_ALT_BLEND") ? atoi(getenv("RX_VK_ALT_BLEND")) : 0;
+#ifdef __PROSPERO__   // (the console: the game's own network does not run there, and AMD FSR 3.1 draws its upscale)
+    constexpr int kDefault = 2;
+#else
+    constexpr int kDefault = 0;
+#endif
+    static const int mode = getenv("RX_VK_ALT_BLEND") ? atoi(getenv("RX_VK_ALT_BLEND")) : kDefault;
     if (mode <= 0) return;
     static const float strength = std::clamp(getenv("RX_VK_ALT_BLEND_STRENGTH") ? (float)atof(getenv("RX_VK_ALT_BLEND_STRENGTH")) : 1.0f, 0.0f, 1.0f);
     static const float floor_ = std::clamp(getenv("RX_VK_ALT_BLEND_FLOOR") ? (float)atof(getenv("RX_VK_ALT_BLEND_FLOOR")) : 0.004f, 0.0f, 1.0f);

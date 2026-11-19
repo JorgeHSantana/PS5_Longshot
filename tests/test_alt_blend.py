@@ -11,6 +11,7 @@ fn = src[src.index("void alt_blend("):]
 fn = fn[:fn.index("\n}\n")]
 checks = {
     "off without the switch": "if (mode <= 0) return;" in fn,
+    "on the console it is on at 2 without the switch, elsewhere off": "constexpr int kDefault = 2;" in fn and "constexpr int kDefault = 0;" in fn and ": kDefault;" in fn,
     "history starts over at a new size, a reset or a frame left out": "if (fresh || reset || frame != s.alt_frame + 1) s.alt_have = 0;" in fn,
     "the slot of two frames ago is the frame's parity, the other is the last frame's": "s.alt_hist[slot ^ 1].view" in fn and "s.alt_hist[slot].view" in fn,
     "it runs before the engine is given the colour": src.index("alt_blend(cmd, rw, rh, reset);") < src.index("f.color = s.color.shown()"),
