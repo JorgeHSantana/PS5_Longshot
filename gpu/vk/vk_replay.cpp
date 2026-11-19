@@ -5412,10 +5412,15 @@ void do_present(const nvn_tex* t, const int crop[4]) {
                                                         : VK_NULL_HANDLE;
                 if (fx_img) full_barrier(r.cmd), blit_crop(r.cmd, fx_img, kShotW, kShotH, nullptr, shot_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kShotW, kShotH);
                 else blit_crop(r.cmd, src, sw, sh, crop, shot_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kShotW, kShotH);
-                // (headless: the menu over the shot. RX_VK_SHOT_MENU=2: with a window too, where the menu is ticked as
-                // ever and drawn once more into the shot: pictures of the console's menu from a run with no one there)
+                // (the menu over the shot: headless, and (longshot) the PS5, whose capture tools see only the shell, for screenshots of
+                // the menu in test runs. RX_VK_SHOT_MENU=2: with a window too, where the menu is ticked as ever and drawn once
+                // more into the shot)
+#ifdef __PROSPERO__
+                if (shot_menu) menu_record_image(r.cmd, shot_image, shot_view, kShotW, kShotH);
+#else
                 static const bool shot_menu_window = getenv("RX_VK_SHOT_MENU") && atoi(getenv("RX_VK_SHOT_MENU")) == 2;
                 if (shot_menu && (dev.offscreen || shot_menu_window)) menu_record_image(r.cmd, shot_image, shot_view, kShotW, kShotH);
+#endif
                 image_barrier(r.cmd, shot_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
                 const VkBufferImageCopy c{0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {kShotW, kShotH, 1}};
                 vkCmdCopyImageToBuffer(r.cmd, shot_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, shot_bufs[presents & 1], 1, &c);
