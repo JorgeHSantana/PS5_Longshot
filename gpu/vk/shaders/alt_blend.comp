@@ -1,0 +1,40 @@
+#version 450
+// (PS5, RX_VK_ALT_BLEND) The temporal engine's colour evened out where it goes back and forth from one frame to the next.
+// OoT draws its water and its window glass in two states that take turns, frame by frame (and so do thin streaks of its
+// tree shadows: shadow_stab.comp): the console's own upscale network averages them away, and where that network does not
+// run (the PS5: AMD FSR 3.1 draws its upscale) the surfaces flicker. A texel far from the last frame's and at the frame
+// before's again is given the two frames' mean: both of its states then come out the same. What moves or changes steadily
+// is as far from the frame before's as from the last one's or further, and is left as it is.
+// `before` holds the colour as it came two frames ago and takes this frame's (as it came, not the mean); `last` is the
+// other of the two history images. mode 2: only where the last frame's value lies outside this frame's 3x3 neighbourhood
+// (a camera jitter moves a texel towards a neighbour's value; a state that takes turns need not).
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0, rgba16f) uniform image2D cur;
+layout(binding = 1, rgba16f) uniform readonly image2D last;
+layout(binding = 2, rgba16f) uniform image2D before;
+layout(push_constant) uniform P { ivec2 size; int have; int mode; float strength; float floor_; } pc;
+float most(vec3 v) { return max(v.r, max(v.g, v.b)); }
+void main() {
+    const ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, pc.size))) return;
+    const vec4 c = imageLoad(cur, g);
+    const vec3 b = imageLoad(before, g).rgb;
+    imageStore(before, g, c);
+    if (pc.have < 2) return;
+    const vec3 l = imageLoad(last, g).rgb;
+    const float a = most(abs(c.rgb - l)), s = most(abs(c.rgb - b));
+    float w = clamp((a - 2.0 * s - pc.floor_) / max(a, 1e-5), 0.0, 1.0);
+    if (w <= 0.0) return;
+    if (pc.mode == 2) {
+        vec3 lo = c.rgb, hi = c.rgb;
+        for (int dy = -1; dy <= 1; dy++)
+            for (int dx = -1; dx <= 1; dx++) {
+                const vec3 n = imageLoad(cur, clamp(g + ivec2(dx, dy), ivec2(0), pc.size - 1)).rgb;
+                lo = min(lo, n), hi = max(hi, n);
+            }
+        const float outside = most(max(lo - l, l - hi));
+        w *= clamp((outside - pc.floor_) / max(a, 1e-5) * 4.0, 0.0, 1.0);
+        if (w <= 0.0) return;
+    }
+    imageStore(cur, g, vec4(mix(c.rgb, 0.5 * (c.rgb + l), w * pc.strength), c.a));
+}
