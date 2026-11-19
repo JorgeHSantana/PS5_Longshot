@@ -2443,6 +2443,10 @@ int main(int argc, char **argv) {
     }
     load_longshot_env();
     hos_profiling_env();   /* (HOS_PROFILE=1, host/profiling.c: after the file, which may set it) */
+#ifdef __PROSPERO__
+    void hos_ps5_memory_floor_start(void);
+    hos_ps5_memory_floor_start();   /* (the title closes itself before the console runs out of memory: host/ps5/win32_ps5.c) */
+#endif
     hos_options_choose(argc, argv);   /* (before the Discord status reads it, below: host/options_path.c) */
     driver_cache_room();
     driver_cache_folder();
