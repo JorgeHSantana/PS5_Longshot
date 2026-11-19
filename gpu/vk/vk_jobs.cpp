@@ -11,6 +11,9 @@
 
 #include "vk_jobs.h"
 #include "jobs_gov.h"
+#ifdef TRACY_ENABLE
+#include "../../host/hos_tracy.h"   // (LONGSHOT_TRACY: the profiler's zones; nothing in any other build)
+#endif
 #include "longshot_env.h"
 #include "vk_internal.h"
 #include "vk_draw.h"   // (ub_thread_off)
@@ -88,6 +91,9 @@ std::function<void()> with_failure(std::function<void()> fn, std::function<void(
 void worker() {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     SetThreadDescription(GetCurrentThread(), L"mkw_vk worker");
+#ifdef TRACY_ENABLE
+    HT_THREAD_NAME("mkw_vk worker");
+#endif
     ub_thread_off();
     for (;;) {
         std::function<void()> fn;
@@ -102,6 +108,9 @@ void worker() {
             fn = std::move(queue.front().fn);
             queue.pop_front();
         }
+#ifdef TRACY_ENABLE
+        HT_SCOPE("worker job");   // (shader translation, a pipeline's build)
+#endif
         run_guarded(fn);
         pending--;
 #ifdef __PROSPERO__
@@ -165,6 +174,9 @@ void jobs_push_serial(std::function<void()> fn, std::function<void()> on_failure
         std::thread([] {
             SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
             SetThreadDescription(GetCurrentThread(), L"mkw_vk serial builds");
+#ifdef TRACY_ENABLE
+            HT_THREAD_NAME("mkw_vk serial builds");
+#endif
             ub_thread_off();
             for (;;) {
                 std::function<void()> fn;
@@ -175,6 +187,9 @@ void jobs_push_serial(std::function<void()> fn, std::function<void()> on_failure
                     fn = std::move(q.front());
                     q.pop_front();
                 }
+#ifdef TRACY_ENABLE
+                HT_SCOPE("serial build");
+#endif
                 run_guarded(fn);
                 jobs_notify();
                 std::function<void()> between = pipeline_cache_between_builds;

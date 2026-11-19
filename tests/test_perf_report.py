@@ -15,6 +15,7 @@ frame added at each present, the events where they happen), and the launcher's s
 python -I -B tests/test_perf_report.py [--cxx g++]
 """
 import argparse
+import http.client
 import http.server
 import json
 import os
@@ -259,6 +260,25 @@ def sender_switches(tmp):
         check(got == {"sent": 3, "refused": 0, "left": 0} and len(relay.bodies) == 3 and relay.connections == 2,
               "a kept connection the relay let go: the next summary on a new one, none sent twice (%s)" % got)
 
+        # (the same as Windows says it, on any OS: a kept connection's next request raises WinError 10053)
+        class Aborts(http.client.HTTPConnection):
+            def request(self, *a, **k):
+                if getattr(self, "used", False):
+                    raise ConnectionAbortedError(10053, "the connection was aborted by this machine")
+                self.used = True
+                return super().request(*a, **k)
+        f = game_folder(tmp, "aborted", summaries=3)
+        relay.connections = 0
+        relay.bodies.clear()
+        plain, http.client.HTTPConnection = http.client.HTTPConnection, Aborts
+        try:
+            got = pr.send_waiting(str(f), url=relay.url)
+        finally:
+            http.client.HTTPConnection = plain
+        check(got == {"sent": 3, "refused": 0, "left": 0} and [b["n"] for b in relay.bodies] == [0, 1, 2]
+              and relay.connections == 3,
+              "a kept connection aborted (ConnectionAbortedError): the next summary on a new one, none sent twice (%s)" % got)
+
         f = game_folder(tmp, "a start's share", summaries=20)
         relay.bodies.clear()
         got = pr.send_waiting(str(f), url=relay.url)
@@ -351,6 +371,12 @@ def wiring():
     check("perf_report_init()" in fps and "perf_frame(" in fps, "vk_fps.cpp starts the summary and adds each frame")
     check("perf_measure" in (vk / "vk_fps.h").read_text(encoding="utf-8"), "the Breakdown is measured while the summary is on")
     cpp = (vk / "perf_report.cpp").read_text(encoding="utf-8")
+    check((vk / "perf_curl.cpp").exists() and (vk / "perf_curl.h").exists(),
+          "curl's posting lives in perf_curl.cpp/h")
+    check((vk / "perf_os.h").exists() and (vk / "perf_os_posix.cpp").exists() and (vk / "perf_os_win.cpp").exists(),
+          "external-tool spawning is a generic OS interface with one file per platform")
+    check("CreateProcessW" not in cpp and "posix_spawn" not in cpp and "find_curl" not in cpp,
+          "perf_report.cpp keeps the policy, not the platform's curl and spawn code")
     check('"longshot_perf.ini"' in cpp and '"send="' in cpp, "the game reads the tick from longshot_perf.ini")
     check('pr::summary_period(getenv("RX_VK_PERF_INTERVAL"))' in cpp and "since_summary >= period" in cpp,
           "the game's interval is RX_VK_PERF_INTERVAL")
