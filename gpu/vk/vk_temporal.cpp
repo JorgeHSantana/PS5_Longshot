@@ -203,7 +203,7 @@ struct State {
     Image color, depth, motion, output;
     // (RX_VK_ALT_BLEND, alt_blend.comp) the colour as it came in the two frames before (by the frame's parity), how many of
     // them in a row are this size's, and the frame the last one is of
-    Image alt_hist[2];
+    Image alt_hist[3];   // (the third only with RX_VK_ALT_BLEND=3: a texel's history is read at another's place)
     int alt_have = 0;
     uint64_t alt_frame = 0;
     VkDescriptorSetLayout alt_set = VK_NULL_HANDLE;
@@ -907,7 +907,7 @@ uint32_t bones_used(const SkinnedDraw& k) {
 /// The chain's images and buffers let go (the engine's own: its release)
 void drop_all() {
     State& s = st();
-    for (Image* im : {&s.color, &s.depth, &s.motion, &s.output, &s.alt_hist[0], &s.alt_hist[1]}) drop_image(*im);
+    for (Image* im : {&s.color, &s.depth, &s.motion, &s.output, &s.alt_hist[0], &s.alt_hist[1], &s.alt_hist[2]}) drop_image(*im);
     s.alt_have = 0;
     for (auto& pb : s.pose_buffers)   // (the actor motion's poses and cameras)
         if (pb.buffer) {
@@ -1379,10 +1379,12 @@ bool route_told(State& s, const TemporalEngine* e, bool pre) {
     return changed && (changes++ < 20 || changes % 600 == 0);
 }
 
-/// (RX_VK_ALT_BLEND=0, 1 or 2: 2 on the PS5 and 0 elsewhere without it) The engine's colour evened out where it goes back and forth from one frame
+/// (RX_VK_ALT_BLEND=0, 1, 2 or 3: 2 on the PS5 and 0 elsewhere without it) The engine's colour evened out where it goes back and forth from one frame
 /// to the next (shaders/alt_blend.comp): OoT's water and window glass take turns between two states, which the console's
 /// own upscale network averages away and AMD FSR 3.1 does not. After the inputs pass, before the engine. 2: only where the
-/// last frame's value is outside this frame's 3x3 neighbourhood (leaves a camera jitter's edges alone).
+/// last frame's value is outside this frame's 3x3 neighbourhood (leaves a camera jitter's edges alone). 3: 2 with the two
+/// earlier frames read where each texel was then, by the chain's motion, so it holds with the camera moving; a third
+/// history image (the three are 88 MB at 2560x1440).
 /// RX_VK_ALT_BLEND_STRENGTH=<0..1> (1), RX_VK_ALT_BLEND_FLOOR=<difference> (0.004)
 void alt_blend(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, bool reset) {
 #ifdef __PROSPERO__   // (the console: the game's own network does not run there, and AMD FSR 3.1 draws its upscale)
@@ -1396,11 +1398,12 @@ void alt_blend(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, bool reset) {
     static const float floor_ = std::clamp(getenv("RX_VK_ALT_BLEND_FLOOR") ? (float)atof(getenv("RX_VK_ALT_BLEND_FLOOR")) : 0.004f, 0.0f, 1.0f);
     State& s = st();
     static bool failed = false;
-    if (failed || !s.color.image) return;
+    if (failed || !s.color.image || !s.motion.image) return;
+    const uint32_t kept = mode == 3 ? 3 : 2;   // (history images)
     if (!s.alt) {
         const VkDescriptorType I = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-        const VkDescriptorType types[3] = {I, I, I};
-        if (!make_pipeline(BUILTIN_SPV_ARGS(ALT_BLEND_COMP_SPV), types, 3, 24, s.alt_set, s.alt_layout, s.alt)) {
+        const VkDescriptorType types[5] = {I, I, I, I, I};
+        if (!make_pipeline(BUILTIN_SPV_ARGS(ALT_BLEND_COMP_SPV), types, 5, 24, s.alt_set, s.alt_layout, s.alt)) {
             failed = true;
             logf("vk: alternation blend (RX_VK_ALT_BLEND): its pipeline was not made; off");
             return;
@@ -1408,29 +1411,37 @@ void alt_blend(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, bool reset) {
         logf("vk: alternation blend on (RX_VK_ALT_BLEND=%d): strength %.2f, floor %.4f, %ux%u", mode, strength, floor_, s.color.width, s.color.height);
     }
     const bool fresh = !s.alt_hist[0].image || s.alt_hist[0].width != s.color.width || s.alt_hist[0].height != s.color.height;
-    for (Image& h : s.alt_hist)
-        if (!make_image(cmd, h, VK_FORMAT_R16G16B16A16_SFLOAT, s.color.width, s.color.height)) {
+    for (uint32_t i = 0; i < kept; i++)
+        if (!make_image(cmd, s.alt_hist[i], VK_FORMAT_R16G16B16A16_SFLOAT, s.color.width, s.color.height)) {
             failed = true;
-            logf("vk: alternation blend (RX_VK_ALT_BLEND): no memory for its two history images; off");
+            logf("vk: alternation blend (RX_VK_ALT_BLEND): no memory for its %u history images; off", kept);
             return;
         }
     const uint64_t frame = texture_frame_no();
     if (fresh || reset || frame != s.alt_frame + 1) s.alt_have = 0;
     s.alt_frame = frame;
-    const uint32_t slot = (uint32_t)(frame & 1);   // (holds the colour of two frames ago, and takes this frame's)
+    // (modes 1 and 2: the slot of two frames ago is the frame's parity, and takes this frame's in place. mode 3: a ring of
+    // three, this frame's written to the one that is neither of the two read)
+    const uint32_t slot = (uint32_t)(frame & 1);
+    const uint32_t ring = (uint32_t)(frame % 3);
+    const Image& h_last = mode == 3 ? s.alt_hist[(ring + 2) % 3] : s.alt_hist[slot ^ 1];
+    const Image& h_before = mode == 3 ? s.alt_hist[(ring + 1) % 3] : s.alt_hist[slot];
+    const Image& h_keep = mode == 3 ? s.alt_hist[ring] : s.alt_hist[slot];
     struct { int32_t w, h, have, mode; float strength, floor_; } pc{(int32_t)rw, (int32_t)rh, s.alt_have, mode, strength, floor_};
-    const VkDescriptorImageInfo info[3] = {{VK_NULL_HANDLE, s.color.view, VK_IMAGE_LAYOUT_GENERAL},
-                                           {VK_NULL_HANDLE, s.alt_hist[slot ^ 1].view, VK_IMAGE_LAYOUT_GENERAL},
-                                           {VK_NULL_HANDLE, s.alt_hist[slot].view, VK_IMAGE_LAYOUT_GENERAL}};
-    VkWriteDescriptorSet w[3]{};
-    for (uint32_t i = 0; i < 3; i++) {
+    const VkDescriptorImageInfo info[5] = {{VK_NULL_HANDLE, s.color.view, VK_IMAGE_LAYOUT_GENERAL},
+                                           {VK_NULL_HANDLE, h_last.view, VK_IMAGE_LAYOUT_GENERAL},
+                                           {VK_NULL_HANDLE, h_before.view, VK_IMAGE_LAYOUT_GENERAL},
+                                           {VK_NULL_HANDLE, s.motion.view, VK_IMAGE_LAYOUT_GENERAL},
+                                           {VK_NULL_HANDLE, h_keep.view, VK_IMAGE_LAYOUT_GENERAL}};
+    VkWriteDescriptorSet w[5]{};
+    for (uint32_t i = 0; i < 5; i++) {
         w[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         w[i].dstBinding = i, w[i].descriptorCount = 1, w[i].pImageInfo = &info[i];
         w[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
     }
     full_barrier(cmd);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.alt);
-    vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.alt_layout, 0, 3, w);
+    vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.alt_layout, 0, 5, w);
     vkCmdPushConstants(cmd, s.alt_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
     vkCmdDispatch(cmd, (rw + 7) / 8, (rh + 7) / 8, 1);
     full_barrier(cmd);
