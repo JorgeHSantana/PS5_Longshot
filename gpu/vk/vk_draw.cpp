@@ -4044,6 +4044,39 @@ void menu_debug_rows(int descriptor_reuse, int sampler_cache) {   // (vk_draw.h:
     desc_reuse_row.store(descriptor_reuse != 0, std::memory_order_relaxed);
     sampler_cache_row.store(sampler_cache != 0, std::memory_order_relaxed);
 }
+/// (longshot, a diagnostic) RX_VK_TABLE_LOG=<first present>:<presents>: the handle tables bound in those presents. At each
+/// present's end, for each program and texture descriptor with a table: its draws, and each different table among them
+/// (six at most), element by element: index:handle#texture/format, `!` where the element was bound as nothing. Elements
+/// that repeat the one before are left out. For seeing whether a table goes back and forth from frame to frame
+extern int64_t presents_now;   // (vk_replay.cpp)
+static const int64_t table_log_from = getenv("RX_VK_TABLE_LOG") ? atoll(getenv("RX_VK_TABLE_LOG")) : -1;
+static const int64_t table_log_n = getenv("RX_VK_TABLE_LOG") && strchr(getenv("RX_VK_TABLE_LOG"), ':') ? atoll(strchr(getenv("RX_VK_TABLE_LOG"), ':') + 1) : 8;
+bool table_log_on() { return table_log_from >= 0 && presents_now >= table_log_from && presents_now <= table_log_from + table_log_n; }
+void table_log_draw(uint64_t key, uint32_t descriptor, bool depth, const std::string& text) {
+    struct Row { uint32_t draws = 0; bool depth = false; std::vector<std::pair<std::string, uint32_t>> tables; };
+    static std::mutex mu;
+    static std::map<std::pair<uint64_t, uint32_t>, Row> rows;
+    static int64_t at = -1;
+    std::lock_guard lk(mu);
+    if (presents_now != at) {
+        for (const auto& [k, r] : rows) {
+            logf("vk: table log: present %lld program %016llx descriptor %u (%s): %u draws, %zu tables", (long long)at,
+                 (unsigned long long)k.first, k.second, r.depth ? "depth" : "colour", r.draws, r.tables.size());
+            for (const auto& [text_, n] : r.tables) logf("vk: table log:   x%u:%s", n, text_.c_str());
+        }
+        rows.clear(), at = presents_now;
+    }
+    if (presents_now >= table_log_from + table_log_n) return;   // (the present after the last: only to write the last one's)
+    Row& r = rows[{key, descriptor}];
+    r.draws++, r.depth = depth;
+    for (auto& e : r.tables)
+        if (e.first == text) {
+            e.second++;
+            return;
+        }
+    if (r.tables.size() < 6) r.tables.push_back({text, 1});
+}
+
 namespace {
 int desc_reuse_level() {
     static int start = -1;
@@ -4511,6 +4544,8 @@ void build_descriptors(const NvnState& s, const Program& p) {
             static thread_local std::vector<uint32_t> table;
             const bool is_table = d.handle_program != ~0U && d.count > 1;
             if (is_table) table.resize(d.count), stage_handles(s, st, d.handle_program, d.count, table.data());
+            const bool tlog = is_table && table_log_on();   // (RX_VK_TABLE_LOG)
+            std::string ttext;
             uint32_t prev_handle = 0;
             VkImageView prev_view = VK_NULL_HANDLE;
             Texture* prev_tex = nullptr;
@@ -4537,6 +4572,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                     upload_defer_ok = st.vk_stage != VK_SHADER_STAGE_COMPUTE_BIT;   // (a draw's: its new ASTC textures may wait a frame)
                     view = handle ? texture_view_of(handle, vt, ViewUse::Sample, VK_FORMAT_UNDEFINED, &tex) : VK_NULL_HANDLE;
                     upload_defer_ok = false;
+                    const int tlog_id = tex ? (int)tex->id : -1, tlog_format = tex ? (int)tex->format : 0;
                     // (Lichii bd0171f7) A depth-compare sample of a colour texture is undefined and differs between vendors: a
                     // handle read from memory (an unused or stale table entry) that names one binds nothing
                     if (is_table && view && tex && d.is_depth && !is_depth_format(tex->format)) {
@@ -4546,8 +4582,15 @@ void build_descriptors(const NvnState& s, const Program& p) {
                                  "comparison: bound as nothing", k, (unsigned long long)p.key, tex->id, (int)tex->format);
                         view = VK_NULL_HANDLE, tex = nullptr;
                     }
+                    if (tlog) {
+                        char b[48];
+                        snprintf(b, sizeof b, " %u:%x#%d/%d%s", k, handle, tlog_id, tlog_format, handle && !view ? "!" : "");
+                        ttext += b;
+                    }
                     if (is_table) prev_handle = handle, prev_view = view, prev_tex = tex, have_prev = true;
                 }
+                if (tlog && k + 1 == d.count)
+                    table_log_draw(p.key, (uint32_t)(&d - info.texture_descriptors.data()), d.is_depth, ttext);
                 // (the shader clamps its index to the last element: a table that names a texture there may run past the
                 // array, and its lights from that index on all take this one's texture. Said once)
                 if (is_table && k + 1 == d.count && view) {
