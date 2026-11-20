@@ -1,7 +1,8 @@
 // The console's Flicker filter row (vk_menu.cpp) and the alternation blend's mode it stands for (vk_temporal.cpp alt_blend,
 // RX_VK_ALT_BLEND): Off, Mild (mode 2: the last two frames' mean where the colour goes back and forth, which holds with the
-// camera still) and Strong (mode 4: the alternating part estimated over several frames and taken off, which holds with the
-// camera turning too).
+// camera still) and Strong (mode 5: the alternating part estimated over several frames, each texel followed by the chain's
+// motion, and taken off, which holds with the camera turning too. Mode 4, the same at each texel's own place, left trails
+// behind everything that moved).
 // Pure, for tests/test_ps5_flicker_row.py.
 #pragma once
 
@@ -13,7 +14,7 @@ constexpr int kDefault = kMild;
 constexpr int kDefault = kOff;
 #endif
 /// alt_blend's mode for the row's value
-constexpr int mode_of(int row) { return row == kStrong ? 4 : row == kMild ? 2 : 0; }
+constexpr int mode_of(int row) { return row == kStrong ? 5 : row == kMild ? 2 : 0; }
 /// The row's value on a frame of a test's cycle (RX_VK_ALT_BLEND_CYCLE=<frames>: Off, Mild, Strong and around), or the row's
 constexpr int row_now(int row, long long cycle, unsigned long long frame) {
     return cycle > 0 ? (int)(frame / (unsigned long long)cycle % 3) : row;

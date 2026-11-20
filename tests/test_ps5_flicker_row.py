@@ -1,7 +1,7 @@
 """The console's Flicker filter row: Off, Mild or Strong, the alternation blend's mode (gpu/vk/alt_filter.h).
 
 The filter that evens out OoT's water and window glass was a launch switch alone (RX_VK_ALT_BLEND). The row names its two
-useful modes for a player: Mild is mode 2 (as it was on the console), Strong mode 4. It is read each frame, so the menu's
+useful modes for a player: Mild is mode 2 (as it was on the console), Strong mode 5. It is read each frame, so the menu's
 change applies at once; what one mode kept is not another's history, so a change starts the history over, and Off lets
 the history images go. The switch, set, is over the row for the run.
 
@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = r"""#include "alt_filter.h"
 using namespace mkwvk::alt_filter;
 // the row's three values are modes 0, 2 and 4; a value from a damaged options file is off
-static_assert(mode_of(kOff) == 0 && mode_of(kMild) == 2 && mode_of(kStrong) == 4);
+static_assert(mode_of(kOff) == 0 && mode_of(kMild) == 2 && mode_of(kStrong) == 5);
 static_assert(mode_of(-1) == 0 && mode_of(3) == 0);
 // out of the box: Mild on the console (as before the row), off elsewhere
 #ifdef __PROSPERO__
@@ -28,7 +28,7 @@ static_assert(kDefault == kMild && mode_of(kDefault) == 2);
 static_assert(kDefault == kOff && mode_of(kDefault) == 0);
 #endif
 // the switch, set, is over the row; unset (-1) the row decides
-static_assert(mode_now(-1, kStrong) == 4 && mode_now(-1, kOff) == 0);
+static_assert(mode_now(-1, kStrong) == 5 && mode_now(-1, kOff) == 0);
 static_assert(mode_now(0, kStrong) == 0 && mode_now(3, kOff) == 3 && mode_now(1, kMild) == 1);
 // a test's cycle steps Off, Mild, Strong and around, whatever the row; without it the row's own value
 static_assert(row_now(kStrong, 0, 12345) == kStrong && row_now(kMild, -5, 7) == kMild);
@@ -70,7 +70,7 @@ def main():
     bad = [why for ok, why in checks if not ok]
     if bad:
         raise SystemExit("FAIL: " + "; ".join(bad))
-    print("PASS: the console's Flicker filter row: Off, Mild (mode 2, as it was) or Strong (mode 4), applied at once")
+    print("PASS: the console's Flicker filter row: Off, Mild (mode 2, as it was) or Strong (mode 5), applied at once")
 
 
 if __name__ == "__main__":

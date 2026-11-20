@@ -91,6 +91,7 @@
 #include "shaders/dlss_out_rgba_comp_spv.h"
 #include "shaders/dlss_prep_comp_spv.h"
 #include "shaders/alt_blend_comp_spv.h"
+#include "shaders/alt_follow_comp_spv.h"
 #include "shaders/alt_lock_comp_spv.h"
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
@@ -215,6 +216,9 @@ struct State {
     VkDescriptorSetLayout lock_set = VK_NULL_HANDLE;   // (RX_VK_ALT_BLEND=4, alt_lock.comp)
     VkPipelineLayout lock_layout = VK_NULL_HANDLE;
     VkPipeline lock = VK_NULL_HANDLE;
+    VkDescriptorSetLayout follow_set = VK_NULL_HANDLE;   // (RX_VK_ALT_BLEND=5, alt_follow.comp)
+    VkPipelineLayout follow_layout = VK_NULL_HANDLE;
+    VkPipeline follow = VK_NULL_HANDLE;
     VkDescriptorSetLayout prep_set = VK_NULL_HANDLE, out_set = VK_NULL_HANDLE;
     VkPipelineLayout prep_layout = VK_NULL_HANDLE, out_layout = VK_NULL_HANDLE;
     VkPipeline prep = VK_NULL_HANDLE, out = VK_NULL_HANDLE;
@@ -1450,7 +1454,71 @@ static void alt_lock(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, bool reset, 
     s.alt_have = std::min(s.alt_have + 1, 8);
 }
 
-/// (the console's Flicker filter row, or RX_VK_ALT_BLEND=0, 1, 2, 3 or 4 over it: the row is Mild, 2, on the PS5 out of the
+/// (the console's Flicker filter row's Strong, RX_VK_ALT_BLEND=5, shaders/alt_follow.comp) alt_lock's estimate with its
+/// history read where each texel was in the frame before, by the chain's motion (the camera's, and the skinned draws'
+/// own): a point the camera carries across the screen is compared with itself, so the scene's detail going by is no
+/// difference and leaves no trail, and the estimate travels with the point. Three passes (a history read at another
+/// texel's place is not written in the same one) and alt_lock's three images: the last colour and the estimate twice over
+/// (read and written, changing places each frame). No confirmation (RX_VK_ALT_BLEND_CONFIRM is mode 4's).
+/// RX_VK_ALT_BLEND_PEAK=<times> (off): a difference larger than that many times the running size does not enter the mean
+static void alt_follow(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, bool reset, float strength, float floor_) {
+    static const float rate = std::clamp(getenv("RX_VK_ALT_BLEND_RATE") ? (float)atof(getenv("RX_VK_ALT_BLEND_RATE")) : 0.25f, 0.01f, 1.0f);
+    static const int guard = getenv("RX_VK_ALT_BLEND_GUARD") ? atoi(getenv("RX_VK_ALT_BLEND_GUARD")) != 0 : 1;
+    static const int show = getenv("RX_VK_ALT_BLEND_SHOW") ? atoi(getenv("RX_VK_ALT_BLEND_SHOW")) != 0 : 0;
+    static const float peak = std::clamp(getenv("RX_VK_ALT_BLEND_PEAK") ? (float)atof(getenv("RX_VK_ALT_BLEND_PEAK")) : 0.0f, 0.0f, 100.0f);
+    State& s = st();
+    static bool failed = false;
+    if (failed || !s.color.image || !s.motion.image) return;
+    if (!s.follow) {
+        const VkDescriptorType I = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+        const VkDescriptorType types[5] = {I, I, I, I, I};
+        if (!make_pipeline(BUILTIN_SPV_ARGS(ALT_FOLLOW_COMP_SPV), types, 5, 36, s.follow_set, s.follow_layout, s.follow)) {
+            failed = true;
+            logf("vk: alternation blend (RX_VK_ALT_BLEND=5): its pipeline was not made; off");
+            return;
+        }
+        logf("vk: alternation blend on (RX_VK_ALT_BLEND=5): the alternating part estimated along the motion at rate %.3f and taken "
+             "off, strength %.2f, floor %.4f, neighbourhood test %s, peak %.2f%s, %ux%u", rate, strength, floor_, guard ? "on" : "off",
+             peak, show ? ", SHOWN (RX_VK_ALT_BLEND_SHOW: the picture is what is taken off)" : "", s.color.width, s.color.height);
+    }
+    const bool fresh = !s.alt_hist[0].image || s.alt_hist[0].width != s.color.width || s.alt_hist[0].height != s.color.height;
+    for (uint32_t i = 0; i < 3; i++)
+        if (!make_image(cmd, s.alt_hist[i], VK_FORMAT_R16G16B16A16_SFLOAT, s.color.width, s.color.height)) {
+            failed = true;
+            logf("vk: alternation blend (RX_VK_ALT_BLEND=5): no memory for its three history images; off");
+            return;
+        }
+    const uint64_t frame = texture_frame_no();
+    if (fresh || reset || frame != s.alt_frame + 1) s.alt_have = 0;
+    s.alt_frame = frame;
+    // (the estimate written by the frame before is the one read: the two change places by the frame's parity)
+    const uint32_t slot = (uint32_t)(frame & 1);
+    struct { int32_t w, h, have; float sign, rate, strength, floor_; int32_t flags; float peak; } pc{(int32_t)rw, (int32_t)rh, s.alt_have, (frame & 1) ? -1.0f : 1.0f, rate, strength, floor_, guard | show << 3, peak};
+    const VkDescriptorImageInfo info[5] = {{VK_NULL_HANDLE, s.color.view, VK_IMAGE_LAYOUT_GENERAL},
+                                           {VK_NULL_HANDLE, s.alt_hist[0].view, VK_IMAGE_LAYOUT_GENERAL},
+                                           {VK_NULL_HANDLE, s.alt_hist[1 + (slot ^ 1)].view, VK_IMAGE_LAYOUT_GENERAL},
+                                           {VK_NULL_HANDLE, s.alt_hist[1 + slot].view, VK_IMAGE_LAYOUT_GENERAL},
+                                           {VK_NULL_HANDLE, s.motion.view, VK_IMAGE_LAYOUT_GENERAL}};
+    VkWriteDescriptorSet w[5]{};
+    for (uint32_t i = 0; i < 5; i++) {
+        w[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        w[i].dstBinding = i, w[i].descriptorCount = 1, w[i].pImageInfo = &info[i];
+        w[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    }
+    full_barrier(cmd);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.follow);
+    vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.follow_layout, 0, 5, w);
+    const int32_t flags = pc.flags;
+    for (int32_t pass : {0, 16, 32}) {   // (the estimate; this frame's colour kept; the estimate taken off)
+        pc.flags = flags | pass;
+        vkCmdPushConstants(cmd, s.follow_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
+        vkCmdDispatch(cmd, (rw + 7) / 8, (rh + 7) / 8, 1);
+        full_barrier(cmd);
+    }
+    s.alt_have = std::min(s.alt_have + 1, 8);
+}
+
+/// (the console's Flicker filter row, or RX_VK_ALT_BLEND=0, 1, 2, 3, 4 or 5 over it: the row is Mild, 2, on the PS5 out of the
 /// box, and there is none elsewhere, 0) The engine's colour evened out where it goes back and forth from one frame
 /// to the next (shaders/alt_blend.comp): OoT's water and window glass take turns between two states, which the console's
 /// own upscale network averages away and AMD FSR 3.1 does not. After the inputs pass, before the engine. 2: only where the
@@ -1474,7 +1542,7 @@ void alt_blend(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, bool reset) {
         if (mode <= 0)
             for (Image& im : s.alt_hist) drop_image(im);
         else if (mode < 3)
-            drop_image(s.alt_hist[2]);   // (modes 3 and 4 alone have a third)
+            drop_image(s.alt_hist[2]);   // (modes 3, 4 and 5 alone have a third)
         mode_was = mode;
     }
     if (mode <= 0) return;
@@ -1482,6 +1550,10 @@ void alt_blend(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, bool reset) {
     static const float floor_ = std::clamp(getenv("RX_VK_ALT_BLEND_FLOOR") ? (float)atof(getenv("RX_VK_ALT_BLEND_FLOOR")) : 0.004f, 0.0f, 1.0f);
     if (mode == 4) {   // (the alternating part estimated over several frames: alt_lock.comp)
         alt_lock(cmd, rw, rh, reset, strength, floor_);
+        return;
+    }
+    if (mode == 5) {   // (that estimate read along the motion: alt_follow.comp)
+        alt_follow(cmd, rw, rh, reset, strength, floor_);
         return;
     }
     static bool failed = false;
