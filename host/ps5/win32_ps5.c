@@ -1203,6 +1203,12 @@ static void *memory_floor_watch(void *unused) {
                     (unsigned long long)(floor >> 20), (unsigned long long)(sceKernelGetDirectMemorySize() >> 20),
                     (unsigned long long)(committed_bytes >> 20), (unsigned long long)(heap.mapped_bytes >> 20),
                     (unsigned long long)(__atomic_load_n(&radv_ps5_allocated_bytes, __ATOMIC_RELAXED) >> 20));
+            /* (ours: the reason straight to klog too, as a fatal error's. At the first trial on the console the exit outran
+               standard error's pipe: the title closed and the log had no line saying why. No wait here: the floor is the
+               last of the memory, and a burst takes it in a few frames) */
+            hos_ps5_klog_now("[Longshot] memory floor: %llu MiB of direct memory free (largest piece %llu MiB, %llu pieces), "
+                             "under the floor of %llu MiB: the title closes itself", (unsigned long long)(room >> 20),
+                             (unsigned long long)(largest >> 20), (unsigned long long)pieces, (unsigned long long)(floor >> 20));
             static struct ps5_notification note;
             snprintf(note.message, sizeof note.message,
                      "Longshot ran out of memory and was closed to keep the console safe. Lower the resolution or turn off "

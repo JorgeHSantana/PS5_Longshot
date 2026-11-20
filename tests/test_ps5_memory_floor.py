@@ -41,6 +41,8 @@ def main():
     need(re.search(r"if \(room < floor\) \{", watch) is not None, "the watch acts under the floor")
     acts = watch[watch.index("if (room < floor) {"):]
     need(acts.index("sceKernelSendNotificationRequest(") < acts.index("hos_ps5_exit(3)"), "the player is told before the title closes")
+    need("hos_ps5_klog_now(" in acts and acts.index("hos_ps5_klog_now(") < acts.index("hos_ps5_exit(3)"),
+         "the reason goes straight to klog before the exit (standard error's pipe is outrun by it)")
     start = block(host, "void hos_ps5_memory_floor_start(void)")
     need("if (!floor_bytes())" in start and start.index("if (!floor_bytes())") < start.index("memory_floor_watch"),
          "a floor of 0 starts no watch")
