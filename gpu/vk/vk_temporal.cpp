@@ -205,7 +205,8 @@ struct State {
     Image color, depth, motion, output;
     // (RX_VK_ALT_BLEND, alt_blend.comp) the colour as it came in the two frames before (by the frame's parity), how many of
     // them in a row are this size's, and the frame the last one is of
-    Image alt_hist[3];   // (the third only with RX_VK_ALT_BLEND=3: a texel's history is read at another's place)
+    Image alt_hist[3];   // (the third with RX_VK_ALT_BLEND=3, a texel's history read at another's place, and 4, the two
+                         // earlier frames' differences)
     int alt_have = 0;
     uint64_t alt_frame = 0;
     VkDescriptorSetLayout alt_set = VK_NULL_HANDLE;
@@ -1388,51 +1389,64 @@ bool route_told(State& s, const TemporalEngine* e, bool pre) {
 /// over several frames (a running mean at RX_VK_ALT_BLEND_RATE, 0.25) and taken off: it holds where the water's ripples
 /// and glints change from frame to frame and alt_blend.comp's rule finds no back-and-forth. The two history images are
 /// the last frame's colour and the estimate. RX_VK_ALT_BLEND_GUARD=0: also where the other state is within the 3x3
-/// neighbourhood
+/// neighbourhood. RX_VK_ALT_BLEND_CONFIRM=<0..2> (2): a difference enters the mean only as far as that many frames before
+/// had one of the same sign, so that a single change (an edge passing) leaves no trail; a third image holds their
+/// differences. RX_VK_ALT_BLEND_SHOW=1, a diagnostic: the picture is what the filter would take off, on black
 static void alt_lock(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, bool reset, float strength, float floor_) {
     static const float rate = std::clamp(getenv("RX_VK_ALT_BLEND_RATE") ? (float)atof(getenv("RX_VK_ALT_BLEND_RATE")) : 0.25f, 0.01f, 1.0f);
     static const int guard = getenv("RX_VK_ALT_BLEND_GUARD") ? atoi(getenv("RX_VK_ALT_BLEND_GUARD")) != 0 : 1;
+    static const int confirm = std::clamp(getenv("RX_VK_ALT_BLEND_CONFIRM") ? atoi(getenv("RX_VK_ALT_BLEND_CONFIRM")) : 2, 0, 2);
+    static const int show = getenv("RX_VK_ALT_BLEND_SHOW") ? atoi(getenv("RX_VK_ALT_BLEND_SHOW")) != 0 : 0;
+    const int32_t flags = guard | confirm << 1 | show << 3;   // (alt_lock.comp pc.flags)
     State& s = st();
     static bool failed = false;
     if (failed || !s.color.image) return;
     if (!s.lock) {
         const VkDescriptorType I = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-        const VkDescriptorType types[3] = {I, I, I};
-        if (!make_pipeline(BUILTIN_SPV_ARGS(ALT_LOCK_COMP_SPV), types, 3, 32, s.lock_set, s.lock_layout, s.lock)) {
+        const VkDescriptorType types[4] = {I, I, I, I};
+        if (!make_pipeline(BUILTIN_SPV_ARGS(ALT_LOCK_COMP_SPV), types, 4, 32, s.lock_set, s.lock_layout, s.lock)) {
             failed = true;
             logf("vk: alternation blend (RX_VK_ALT_BLEND=4): its pipeline was not made; off");
             return;
         }
         logf("vk: alternation blend on (RX_VK_ALT_BLEND=4): the alternating part estimated at rate %.3f and taken off, strength %.2f, "
-             "floor %.4f, neighbourhood test %s, %ux%u", rate, strength, floor_, guard ? "on" : "off", s.color.width, s.color.height);
+             "floor %.4f, neighbourhood test %s, a difference confirmed by %d frames before%s, %ux%u", rate, strength, floor_,
+             guard ? "on" : "off", confirm, show ? ", SHOWN (RX_VK_ALT_BLEND_SHOW: the picture is what is taken off)" : "", s.color.width, s.color.height);
     }
     const bool fresh = !s.alt_hist[0].image || s.alt_hist[0].width != s.color.width || s.alt_hist[0].height != s.color.height;
-    for (uint32_t i = 0; i < 2; i++)
+    for (uint32_t i = 0; i < 3; i++)
         if (!make_image(cmd, s.alt_hist[i], VK_FORMAT_R16G16B16A16_SFLOAT, s.color.width, s.color.height)) {
             failed = true;
-            logf("vk: alternation blend (RX_VK_ALT_BLEND=4): no memory for its two history images; off");
+            logf("vk: alternation blend (RX_VK_ALT_BLEND=4): no memory for its three history images; off");
             return;
         }
     const uint64_t frame = texture_frame_no();
     if (fresh || reset || frame != s.alt_frame + 1) s.alt_have = 0;
     s.alt_frame = frame;
     // (sign: +1 on even frames, -1 on odd ones; have: frames kept in a row, the estimate used from the fourth)
-    struct { int32_t w, h, have; float sign, rate, strength, floor_; int32_t guard; } pc{(int32_t)rw, (int32_t)rh, s.alt_have, (frame & 1) ? -1.0f : 1.0f, rate, strength, floor_, guard};
-    const VkDescriptorImageInfo info[3] = {{VK_NULL_HANDLE, s.color.view, VK_IMAGE_LAYOUT_GENERAL},
+    struct { int32_t w, h, have; float sign, rate, strength, floor_; int32_t flags; } pc{(int32_t)rw, (int32_t)rh, s.alt_have, (frame & 1) ? -1.0f : 1.0f, rate, strength, floor_, flags};
+    const VkDescriptorImageInfo info[4] = {{VK_NULL_HANDLE, s.color.view, VK_IMAGE_LAYOUT_GENERAL},
                                            {VK_NULL_HANDLE, s.alt_hist[0].view, VK_IMAGE_LAYOUT_GENERAL},
-                                           {VK_NULL_HANDLE, s.alt_hist[1].view, VK_IMAGE_LAYOUT_GENERAL}};
-    VkWriteDescriptorSet w[3]{};
-    for (uint32_t i = 0; i < 3; i++) {
+                                           {VK_NULL_HANDLE, s.alt_hist[1].view, VK_IMAGE_LAYOUT_GENERAL},
+                                           {VK_NULL_HANDLE, s.alt_hist[2].view, VK_IMAGE_LAYOUT_GENERAL}};
+    VkWriteDescriptorSet w[4]{};
+    for (uint32_t i = 0; i < 4; i++) {
         w[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         w[i].dstBinding = i, w[i].descriptorCount = 1, w[i].pImageInfo = &info[i];
         w[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
     }
     full_barrier(cmd);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.lock);
-    vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.lock_layout, 0, 3, w);
+    vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.lock_layout, 0, 4, w);
     vkCmdPushConstants(cmd, s.lock_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
     vkCmdDispatch(cmd, (rw + 7) / 8, (rh + 7) / 8, 1);
     full_barrier(cmd);
+    if (show) {   // (the diagnostic's second pass: the first left the colour alone, for the neighbourhood test to read)
+        pc.flags |= 16;
+        vkCmdPushConstants(cmd, s.lock_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
+        vkCmdDispatch(cmd, (rw + 7) / 8, (rh + 7) / 8, 1);
+        full_barrier(cmd);
+    }
     s.alt_have = std::min(s.alt_have + 1, 8);
 }
 
@@ -1459,6 +1473,8 @@ void alt_blend(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, bool reset) {
         s.alt_have = 0;
         if (mode <= 0)
             for (Image& im : s.alt_hist) drop_image(im);
+        else if (mode < 3)
+            drop_image(s.alt_hist[2]);   // (modes 3 and 4 alone have a third)
         mode_was = mode;
     }
     if (mode <= 0) return;
