@@ -1,7 +1,6 @@
 // The Insert menu (vk_menu.cpp): options that apply while the game runs, kept in longshot_options.ini in the user folder
 // (vk_paths.h options_path, host/options_path.c).
 #pragma once
-#include "alt_filter.h"
 #include "auto_settings.h"
 
 #include "vk_internal.h"
@@ -16,7 +15,6 @@ struct Options {
 #else
     int framegen = 0;
 #endif
-    int flicker_filter = alt_filter::kDefault;   // (PS5: the alternation blend, alt_filter.h: 0 off, 1 Mild, 2 Strong)
     int memory_first = 0;   // (PS5: what gives way first as the free memory runs short, mem_first.h: 0 the textures, 1
                             // frame generation)
 #ifdef __PROSPERO__
