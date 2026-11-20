@@ -70,7 +70,7 @@ def main():
     checks = [
         ("res_press::percent_at(percent, res_press_level.load(" in scale, "the game is not given the held share"),
         ("res_press::level_held(level, room, set ? set : reserve, &ups)" in tick, "the level does not go by the rule and the reserve"),
-        ('env_int("RX_VK_RES_PRESS", 1) != 0' in tick, "no switch turns it off"),
+        ('env_int("RX_VK_RES_PRESS", 0) != 0' in tick, "it is not off unless asked for (a step in play gives next to nothing back yet)"),
         ("samplers_changed();" in tick, "the texture LOD bias does not follow the held share"),
         ("        framegen_memory_tick();\n        menu_res_press_tick();" in replay, "the level is not asked each present of the game"),
     ]

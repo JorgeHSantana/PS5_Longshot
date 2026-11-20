@@ -5847,10 +5847,12 @@ uint64_t ps5_tex_reserve();                      // (vk_texture.cpp: what is kep
 #endif
 /// (PS5) The Render resolution's level for the memory left (res_press.h), asked every 60 of the game's presents on the replay
 /// thread, as frame generation's (vk_framegen.cpp memory_level_tick). The line is the textures' reserve;
-/// RX_VK_RES_PRESS_ROOM_MB=<n> is another, for a test, and RX_VK_RES_PRESS=0 leaves the row's share alone
+/// RX_VK_RES_PRESS_ROOM_MB=<n> is another, for a test. Off unless RX_VK_RES_PRESS=1: measured on the console (2026-11-20,
+/// Castle Town, the row at 67 %), a step taken in play gave back 20 MiB at 50 % and 59 at 33 %, where a start at 33 % has
+/// 570 MiB more free: the smaller images' room stays in the driver's blocks. Until a step lets those go it only costs picture
 void menu_res_press_tick() {
 #ifdef __PROSPERO__
-    static const bool on = env_int("RX_VK_RES_PRESS", 1) != 0;
+    static const bool on = env_int("RX_VK_RES_PRESS", 0) != 0;
     if (!on) return;
     static const uint64_t set = getenv("RX_VK_RES_PRESS_ROOM_MB") ? (uint64_t)atoll(getenv("RX_VK_RES_PRESS_ROOM_MB")) << 20 : 0;
     static const uint64_t reserve = ps5_tex_reserve();
