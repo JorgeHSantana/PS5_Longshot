@@ -1695,7 +1695,7 @@ Row rows[] = {
      "Sharpens the picture as it goes to the window, with any filter. Too much shows halos around edges.", hn_sharpness},
 #ifdef __PROSPERO__   // (the console: AMD FSR 3.1 draws the upscale, and shows the water's alternation: alt_filter.h)
     {TAB_GRAPHICS, "Flicker filter", &opts.flicker_filter, 0, 2, 1, tx_flicker_filter,
-     "Evens out the parts of the 3D picture that go light and dark from one frame to the next, as water and window glass do. Mild mixes the last two frames there: it holds with the camera still. Strong works out the alternating part over several frames and takes it off: it holds with the camera turning too, but an effect that blinks every frame on purpose is evened out as well. Changes at once.", nullptr, false, true},
+     "Evens out the parts of the 3D picture that go light and dark from one frame to the next, as water and window glass do. A stopgap: it hides the flicker, it does not fix its cause. Mild mixes the last two frames there: it holds with the camera still and flickers again while the camera moves. Strong works out the alternating part over several frames, following each point as the camera moves, and takes it off; an effect that blinks every frame on purpose is evened out as well. This can leave trails behind what moves on screen: if you see them, choose Mild or Off. Changes at once.", nullptr, false, true},
 #endif
     {TAB_GRAPHICS, "Frame generation and latency", nullptr, 0, 0, 0, nullptr, nullptr, nullptr, false, true, -1, true},
     {TAB_GRAPHICS, "Frame generation", &opts.framegen, 0, 8, 1, tx_framegen,

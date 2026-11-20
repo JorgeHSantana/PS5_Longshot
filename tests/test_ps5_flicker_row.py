@@ -63,6 +63,7 @@ def main():
         ("s.alt_have = 0;" in change, "a change of mode does not start the history over"),
         ("if (mode <= 0)" in change and "drop_image(im);" in change, "Off does not let the history images go"),
         (fn.index("mode_was = mode;") < fn.index("if (mode <= 0) return;") if change else False, "off returns before the change is seen"),
+        ("This can leave trails behind what moves on screen: if you see them, choose Mild or Off." in menu and "A stopgap: it hides the flicker" in menu and "Isto pode deixar rastros atrás do que se move na tela: se aparecerem, escolha Suave ou Desligado." in i18n, "the row's help does not warn of trails, in English and pt-BR"),
         ('{"Flicker filter", "Filtro de cintilação"}' in i18n and '{"Mild", "Suave"}' in i18n and '{"Strong", "Forte"}' in i18n, "the row has no pt-BR texts"),
         ("SW(RX_VK_ALT_BLEND_CYCLE," in switches and "over the console's Flicker filter row" in switches, "the switch table does not name the row or the cycle"),
         ('tree_digest(VK, ext=(".def",))' in build, "switches.def is not in the console build's key"),
