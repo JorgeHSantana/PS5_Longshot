@@ -46,6 +46,7 @@
 #include "vk_framegen.h"   // (Frame generation by: who makes the frames now, framegen_maker)
 #include "fg_by.h"         // (PS5: the row's two more values)
 #include "mem_first.h"     // (PS5: the When memory runs short row)
+#include "res_press.h"     // (PS5: the Render resolution by the memory left)
 #include "vk_bug_report.h"   // (the Gameplay tab's Bug report: what it writes, and how)
 #include "../../host/hos_wide_size.h"   // (the widescreen picture's size, as host/hos_main.c works it out)
 #include "../../host/audio_output_devices.h"
@@ -747,6 +748,8 @@ void game_size(float scale, uint32_t& w, uint32_t& h) {
     const int k = twelfths(scale);
     w = (o.w * k + 11) / 12, h = o.h * k / 12;
 }
+/// (PS5) The level the Render resolution is held at for the memory left (res_press.h): menu_res_press_tick sets it
+static std::atomic<int> res_press_level{0};
 const char* tx_resolution(int v) {
     static char b[64];
     const int up = upscaler();
@@ -766,6 +769,13 @@ const char* tx_resolution(int v) {
         snprintf(b, sizeof b, "%s %d%% (%ux%u)", mode, ur::percent(v), w, h);
         return b;
     }
+#ifdef __PROSPERO__
+    // (the row keeps the player's choice; this says what memory holds the 3D at meanwhile)
+    if (const int held = res_press::percent_at(ur::percent(v), res_press_level.load(std::memory_order_relaxed)); held < ur::percent(v)) {
+        snprintf(b, sizeof b, "%d%% (%ux%u); memory is short: %d%% for now", ur::percent(v), w, h, held);
+        return b;
+    }
+#endif
     snprintf(b, sizeof b, "%d%% (%ux%u)", ur::percent(v), w, h);
     return b;
 }
@@ -5823,8 +5833,40 @@ bool intel_compiles_side_by_side() {   // (RX_VK_NO_INTEL_SERIAL in the row: men
 bool intel_quick_compute() { return opts.intel_quick != 0 && intel_compiler_row(); }   // (RX_VK_COMPUTE_QUICK_FIRST in it: menu_init)
 bool resolution_auto() { return opts.resolution == 0; }
 int resolution_scale() {
-    const float s = upscaler_rows::percent(ur::snap_render(upscaler(), opts.resolution)) / 100.0f;
+    int percent = upscaler_rows::percent(ur::snap_render(upscaler(), opts.resolution));
+#ifdef __PROSPERO__
+    percent = res_press::percent_at(percent, res_press_level.load(std::memory_order_relaxed));   // (res_press.h)
+#endif
+    const float s = percent / 100.0f;
     return s > 0 ? (int)(twelfths(s) * 10000.0f / 12.0f + 0.5f) : 0;   // (the twelfth game_size labels)
+}
+
+#ifdef __PROSPERO__
+extern "C" uint64_t hos_ps5_direct_room(void);   // (host/ps5/win32_ps5.c: the title's free direct memory in all)
+uint64_t ps5_tex_reserve();                      // (vk_texture.cpp: what is kept free for the game)
+#endif
+/// (PS5) The Render resolution's level for the memory left (res_press.h), asked every 60 of the game's presents on the replay
+/// thread, as frame generation's (vk_framegen.cpp memory_level_tick). The line is the textures' reserve;
+/// RX_VK_RES_PRESS_ROOM_MB=<n> is another, for a test, and RX_VK_RES_PRESS=0 leaves the row's share alone
+void menu_res_press_tick() {
+#ifdef __PROSPERO__
+    static const bool on = env_int("RX_VK_RES_PRESS", 1) != 0;
+    if (!on) return;
+    static const uint64_t set = getenv("RX_VK_RES_PRESS_ROOM_MB") ? (uint64_t)atoll(getenv("RX_VK_RES_PRESS_ROOM_MB")) << 20 : 0;
+    static const uint64_t reserve = ps5_tex_reserve();
+    static int asked = 0, ups = 0;
+    if (asked++ % 60) return;
+    const uint64_t room = hos_ps5_direct_room();
+    const int level = res_press_level.load(std::memory_order_relaxed);
+    const int next = res_press::level_held(level, room, set ? set : reserve, &ups);
+    if (next == level) return;
+    res_press_level.store(next, std::memory_order_relaxed);
+    const int own = upscaler_rows::percent(ur::snap_render(upscaler(), opts.resolution));
+    logf("vk: Render resolution by the memory left: level %d, the 3D at %d%% (the row's %d%%; %llu MiB free)", next,
+         res_press::percent_at(own, next), own, (unsigned long long)(room >> 20));
+    samplers_changed();   // (the upscalers' texture LOD bias follows the 3D's share, as when the row is set)
+    menu_refresh = true;
+#endif
 }
 
 /// The usable GPUs counted (vk_main.cpp pick_device, gpu_device_cards filled): the row offers them, and a card the options file
