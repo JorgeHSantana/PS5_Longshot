@@ -25,7 +25,7 @@ checks = {
     "mode 4: the estimate is taken off with the frame's sign": "c.rgb - pc.sign_ * e * (w * pc.strength)" in lock,
     "mode 4: the header is its shader's": "ALT_LOCK_COMP_SPV" in lock_spv,
     "off without the switch": "if (mode <= 0) return;" in fn,
-    "on the console it is on at 2 without the switch, elsewhere off": "constexpr int kDefault = 2;" in fn and "constexpr int kDefault = 0;" in fn and ": kDefault;" in fn,
+    "on the console it is on at 2 without the switch, elsewhere off": "alt_filter::mode_now(forced, alt_filter::row_now(opts.flicker_filter, cycle, texture_frame_no()))" in fn and "constexpr int kDefault = kMild;" in (root / "gpu" / "vk" / "alt_filter.h").read_text(encoding="utf-8"),
     "history starts over at a new size, a reset or a frame left out": "if (fresh || reset || frame != s.alt_frame + 1) s.alt_have = 0;" in fn,
     "the slot of two frames ago is the frame's parity, the other is the last frame's": "mode == 3 ? s.alt_hist[(ring + 2) % 3] : s.alt_hist[slot ^ 1];" in fn and "mode == 3 ? s.alt_hist[(ring + 1) % 3] : s.alt_hist[slot];" in fn,
     "modes 1 and 2 write this frame over the slot of two frames ago, mode 3 to the image that is neither read": "const Image& h_keep = mode == 3 ? s.alt_hist[ring] : s.alt_hist[slot];" in fn,

@@ -81,6 +81,7 @@
 #include "vk_xess.h"
 #include "xess_rules.h"
 #include "vk_menu.h"
+#include "alt_filter.h"
 #include "vk_texture.h"
 
 #include "vk_builtin_spv.h"   // (RX_VK_SHADER_DIR)
@@ -1435,7 +1436,8 @@ static void alt_lock(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, bool reset, 
     s.alt_have = std::min(s.alt_have + 1, 8);
 }
 
-/// (RX_VK_ALT_BLEND=0, 1, 2, 3 or 4: 2 on the PS5 and 0 elsewhere without it) The engine's colour evened out where it goes back and forth from one frame
+/// (the console's Flicker filter row, or RX_VK_ALT_BLEND=0, 1, 2, 3 or 4 over it: the row is Mild, 2, on the PS5 out of the
+/// box, and there is none elsewhere, 0) The engine's colour evened out where it goes back and forth from one frame
 /// to the next (shaders/alt_blend.comp): OoT's water and window glass take turns between two states, which the console's
 /// own upscale network averages away and AMD FSR 3.1 does not. After the inputs pass, before the engine. 2: only where the
 /// last frame's value is outside this frame's 3x3 neighbourhood (leaves a camera jitter's edges alone). 3: 2 with the two
@@ -1443,12 +1445,22 @@ static void alt_lock(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, bool reset, 
 /// history image (the three are 88 MB at 2560x1440).
 /// RX_VK_ALT_BLEND_STRENGTH=<0..1> (1), RX_VK_ALT_BLEND_FLOOR=<difference> (0.004)
 void alt_blend(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, bool reset) {
-#ifdef __PROSPERO__   // (the console: the game's own network does not run there, and AMD FSR 3.1 draws its upscale)
-    constexpr int kDefault = 2;
-#else
-    constexpr int kDefault = 0;
-#endif
-    static const int mode = getenv("RX_VK_ALT_BLEND") ? atoi(getenv("RX_VK_ALT_BLEND")) : kDefault;
+    // (the console's Flicker filter row, read each frame so that a change in the menu applies at once: alt_filter.h. The
+    // switch is over it for the run. RX_VK_ALT_BLEND_CYCLE=<frames>, a test: the row's three values in turn)
+    static const int forced = getenv("RX_VK_ALT_BLEND") ? std::max(atoi(getenv("RX_VK_ALT_BLEND")), 0) : -1;
+    static const long long cycle = getenv("RX_VK_ALT_BLEND_CYCLE") ? atoll(getenv("RX_VK_ALT_BLEND_CYCLE")) : 0;
+    const int mode = alt_filter::mode_now(forced, alt_filter::row_now(opts.flicker_filter, cycle, texture_frame_no()));
+    State& s = st();
+    static int mode_was = -1;
+    if (mode != mode_was) {   // (what one mode kept is not another's history: start over. Off lets the images go)
+        static int told = 0;
+        if ((mode > 0 || mode_was > 0) && told++ < 40)
+            logf("vk: alternation blend: mode %d (%s)", mode, forced >= 0 ? "RX_VK_ALT_BLEND" : cycle > 0 ? "RX_VK_ALT_BLEND_CYCLE" : "the Flicker filter row");
+        s.alt_have = 0;
+        if (mode <= 0)
+            for (Image& im : s.alt_hist) drop_image(im);
+        mode_was = mode;
+    }
     if (mode <= 0) return;
     static const float strength = std::clamp(getenv("RX_VK_ALT_BLEND_STRENGTH") ? (float)atof(getenv("RX_VK_ALT_BLEND_STRENGTH")) : 1.0f, 0.0f, 1.0f);
     static const float floor_ = std::clamp(getenv("RX_VK_ALT_BLEND_FLOOR") ? (float)atof(getenv("RX_VK_ALT_BLEND_FLOOR")) : 0.004f, 0.0f, 1.0f);
@@ -1456,7 +1468,6 @@ void alt_blend(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, bool reset) {
         alt_lock(cmd, rw, rh, reset, strength, floor_);
         return;
     }
-    State& s = st();
     static bool failed = false;
     if (failed || !s.color.image || !s.motion.image) return;
     const uint32_t kept = mode == 3 ? 3 : 2;   // (history images)

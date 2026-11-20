@@ -46,6 +46,7 @@
 #include "vk_framegen.h"   // (Frame generation by: who makes the frames now, framegen_maker)
 #include "fg_by.h"         // (PS5: the row's two more values)
 #include "mem_first.h"     // (PS5: the When memory runs short row)
+#include "alt_filter.h"    // (PS5: the Flicker filter row)
 #include "vk_bug_report.h"   // (the Gameplay tab's Bug report: what it writes, and how)
 #include "../../host/hos_wide_size.h"   // (the widescreen picture's size, as host/hos_main.c works it out)
 #include "../../host/audio_output_devices.h"
@@ -1221,6 +1222,9 @@ const char* framegen_maker_name() {
 /// Who makes the frames now (the game's own menus give DLSS-G nothing to make them from) is the row's line and the FPS
 /// counter's (framegen_maker_name), not the choice's name
 #ifdef __PROSPERO__
+const char* tx_flicker_filter(int v) {
+    return v == alt_filter::kStrong ? "Strong" : v == alt_filter::kMild ? "Mild" : "Off";
+}
 const char* tx_memory_first(int v) {
     return v == mem_first::kFramegen ? "Frame generation first" : "Textures first";
 }
@@ -1689,6 +1693,10 @@ Row rows[] = {
      "The share of the output the 3D is drawn at; the Upscaler fills in the rest.", hn_resolution},
     {TAB_GRAPHICS, "Sharpness", &opts.sharpness, 0, 100, 10, tx_percent,
      "Sharpens the picture as it goes to the window, with any filter. Too much shows halos around edges.", hn_sharpness},
+#ifdef __PROSPERO__   // (the console: AMD FSR 3.1 draws the upscale, and shows the water's alternation: alt_filter.h)
+    {TAB_GRAPHICS, "Flicker filter", &opts.flicker_filter, 0, 2, 1, tx_flicker_filter,
+     "Evens out the parts of the 3D picture that go light and dark from one frame to the next, as water and window glass do. Mild mixes the last two frames there: it holds with the camera still. Strong works out the alternating part over several frames and takes it off: it holds with the camera turning too, but an effect that blinks every frame on purpose is evened out as well. Changes at once.", nullptr, false, true},
+#endif
     {TAB_GRAPHICS, "Frame generation and latency", nullptr, 0, 0, 0, nullptr, nullptr, nullptr, false, true, -1, true},
     {TAB_GRAPHICS, "Frame generation", &opts.framegen, 0, 8, 1, tx_framegen,
      "Makes frames between the game's own, for smoother motion, at a little input delay. Fast motion or camera cuts can "
