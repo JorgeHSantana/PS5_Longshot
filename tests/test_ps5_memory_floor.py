@@ -40,7 +40,7 @@ def main():
     need("direct_room_now(" in watch, "the watch reads the free direct memory in all")
     need(re.search(r"if \(room < floor\) \{", watch) is not None, "the watch acts under the floor")
     acts = watch[watch.index("if (room < floor) {"):]
-    need(acts.index("sceKernelSendNotificationRequest(") < acts.index("hos_ps5_exit(3)"), "the player is told before the title closes")
+    need(acts.index("notify_player(") < acts.index("hos_ps5_exit(3)"), "the player is told before the title closes")
     need("hos_ps5_klog_now(" in acts and acts.index("hos_ps5_klog_now(") < acts.index("hos_ps5_exit(3)"),
          "the reason goes straight to klog before the exit (standard error's pipe is outrun by it)")
     start = block(host, "void hos_ps5_memory_floor_start(void)")
