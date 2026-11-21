@@ -1034,7 +1034,58 @@ std::unordered_set<KeyVariant, KeyVariantHash> built;   // (precompile_run built
 std::unordered_map<KeyVariant, Dropped, KeyVariantHash> dropped;
 std::atomic<bool> any{false};   // (set by program_cache_drop_modules or _drop_loaded: until then nothing here is looked up)
 std::atomic<int64_t> remade{0};   // (programs whose modules program_cache_complete_graphics made again)
+// (program_cache_drop_idle: a program's module_pins and modules_asked_s are read and written under mu)
+std::atomic<int64_t> idle_dropped{0};   // (modules program_cache_drop_idle let go)
+inline uint32_t now_s() {
+    return (uint32_t)std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count() + 1;
+}
+/// p's graphics modules let go, where every one can be made again from the file and no other program of its key and
+/// variant was let go (mu held): how many
+inline size_t drop_locked(Program& p) {
+    for (const Stage& st : p.stages)
+        if (st.module && (!st.code_words || !st.record_size || !st.code_at)) return 0;   // (not remade from the file: kept)
+    const KeyVariant kv{p.key, p.variant};
+    if (const auto it = dropped.find(kv); it != dropped.end() && it->second.program != &p)
+        return 0;   // (one program let go by key and variant: another of the same ones keeps its modules)
+    // (before the first module goes: a pipeline build asks the table from here on)
+    any.store(true, std::memory_order_release);
+    size_t n = 0;
+    for (Stage& st : p.stages) {
+        if (!st.module) continue;
+        vkDestroyShaderModule(dev.device, st.module, nullptr);
+        st.module = VK_NULL_HANDLE;
+        n++;
+    }
+    if (n) dropped[kv] = Dropped{&p, false};
+    return n;
+}
+/// program_cache_drop_idle_one's rule (light_mu and mu held)
+inline size_t idle_locked(Program& p, uint32_t now_s, uint32_t idle_s) {
+    if (p.compute || p.failed || p.fallback || p.stages.empty()) return 0;
+    // (never asked for by a build: its first pipeline is still to come, kept. Pinned: a build reads them now)
+    if (!p.modules_asked_s || p.module_pins > 0) return 0;
+    if (now_s < p.modules_asked_s || now_s - p.modules_asked_s < idle_s) return 0;
+    return drop_locked(p);
+}
 }   // namespace module_remake
+
+uint32_t drop_idle_modules_s() {
+    // (unset: 30 s on the console, where the modules' SPIR-V is in the title's own heap, of a fixed size shared with the game
+    // and the GPU; 0, off, elsewhere. Set: the seconds, 0 keeps them)
+    static const uint32_t s = []() -> uint32_t {
+        const char* v = getenv("RX_VK_DROP_IDLE_MODULES_S");
+        if (v && *v) {
+            const int n = atoi(v);
+            return (uint32_t)(n > 0 ? n : 0);
+        }
+#ifdef __PROSPERO__
+        return 30;
+#else
+        return 0;
+#endif
+    }();
+    return s;
+}
 
 void program_cache_note_built(const Program& p) {
     const module_remake::KeyVariant kv{p.key, p.variant};
@@ -1052,6 +1103,10 @@ bool program_modules_dropped(const Program& p) {
 
 bool program_cache_complete_graphics(const Program& prog) {
     if (prog.failed) return false;
+    if (drop_idle_modules_s()) {   // (asked for now: program_cache_drop_idle leaves its modules for its seconds from here)
+        std::lock_guard rk(module_remake::mu);
+        prog.modules_asked_s = module_remake::now_s();
+    }
     if (!module_remake::any.load(std::memory_order_acquire)) return true;
     const module_remake::KeyVariant kv{prog.key, prog.variant};
     {
@@ -1149,24 +1204,56 @@ int64_t program_cache_remade() { return module_remake::remade.load(std::memory_o
 
 size_t program_cache_drop_loaded(Program& p) {
     if (p.compute || p.failed || p.fallback || p.stages.empty()) return 0;
-    for (const Stage& st : p.stages)
-        if (st.module && (!st.code_words || !st.record_size || !st.code_at)) return 0;   // (not remade from the file: kept)
+    std::lock_guard rk(module_remake::mu);
+    return module_remake::drop_locked(p);
+}
+
+bool program_modules_pin(const Program& p) {
+    if (!drop_idle_modules_s()) return !program_modules_dropped(p);   // (no walk lets modules go in play: as before)
     const module_remake::KeyVariant kv{p.key, p.variant};
     std::lock_guard rk(module_remake::mu);
-    if (const auto it = module_remake::dropped.find(kv); it != module_remake::dropped.end() && it->second.program != &p)
-        return 0;   // (one program let go by key and variant: another of the same ones keeps its modules)
-    // (before the first module goes: a pipeline build asks the table from here on)
-    module_remake::any.store(true, std::memory_order_release);
+    if (const auto it = module_remake::dropped.find(kv); it != module_remake::dropped.end() && it->second.program == &p) return false;
+    p.module_pins++;
+    p.modules_asked_s = module_remake::now_s();
+    return true;
+}
+
+void program_modules_unpin(const Program& p) {
+    if (!drop_idle_modules_s()) return;
+    std::lock_guard rk(module_remake::mu);
+    if (p.module_pins > 0) p.module_pins--;
+    p.modules_asked_s = module_remake::now_s();
+}
+
+size_t program_cache_drop_idle_one(Program& p, uint32_t now_s, uint32_t idle_s) {
+    std::lock_guard lk(light_mu);
+    std::lock_guard rk(module_remake::mu);
+    return module_remake::idle_locked(p, now_s, idle_s);
+}
+
+size_t program_cache_drop_idle() {
+    const uint32_t idle_s = drop_idle_modules_s();
+    if (!idle_s) return 0;
+    // (a pick or a translation holds shader_mu: left for the next walk, the presenting thread does not wait for it)
+    std::unique_lock sk(shader_mu, std::try_to_lock);
+    if (!sk.owns_lock()) return 0;
+    // (the two locks once for the walk, not for each program; at most kMost modules a walk, so a build that asks for its pin
+    // meanwhile waits for a few hundred frees at the most: the rest go at the next walk)
+    constexpr size_t kMost = 256;
+    std::lock_guard lk(light_mu);
+    std::lock_guard rk(module_remake::mu);
+    const uint32_t now = module_remake::now_s();
     size_t n = 0;
-    for (Stage& st : p.stages) {
-        if (!st.module) continue;
-        vkDestroyShaderModule(dev.device, st.module, nullptr);
-        st.module = VK_NULL_HANDLE;
-        n++;
+    for (auto& kv : programs) {
+        for (auto& p : kv.second)
+            if (p && p->ready.load(std::memory_order_acquire)) n += module_remake::idle_locked(*p, now, idle_s);
+        if (n >= kMost) break;
     }
-    if (n) module_remake::dropped[kv] = module_remake::Dropped{&p, false};
+    module_remake::idle_dropped.fetch_add((int64_t)n, std::memory_order_relaxed);
     return n;
 }
+
+int64_t program_cache_idle_dropped() { return module_remake::idle_dropped.load(std::memory_order_relaxed); }
 
 size_t program_cache_drop_modules() {
     std::lock_guard sk(shader_mu);

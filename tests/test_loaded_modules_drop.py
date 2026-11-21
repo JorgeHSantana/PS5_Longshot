@@ -14,7 +14,10 @@ already built. Checked here without a GPU or game:
   program of the same key and variant keep theirs;
 - the console's compressed cache (longshot_programs.zst.bin): a stage read from a compressed record knows its code's place
   in the unpacked record, its modules go, and they are remade with the same SPIR-V by unpacking the record again;
-- the switch: on unset, off for 0/off/false/no.
+- the switch: on unset, off for 0/off/false/no;
+- in play (RX_VK_DROP_IDLE_MODULES_S, 30 on the console and off elsewhere): a program's modules stay while a pipeline
+  build reads them (program_modules_pin) or asked for them less than the seconds ago, go once idle, and are made again
+  for a new state; build_graphics pins them, and the walk never waits for shader_mu.
 
 python -I -B tests/test_loaded_modules_drop.py [--cxx clang++]
 """
@@ -59,11 +62,34 @@ def check_load_work():
         raise SystemExit("FAIL: the census line does not say how many modules the load let go")
 
 
+def check_idle_walk():
+    cache = (ROOT / "gpu/vk/vk_progcache.cpp").read_text(encoding="utf-8")
+    draw = (ROOT / "gpu/vk/vk_draw.cpp").read_text(encoding="utf-8")
+    replay = (ROOT / "gpu/vk/vk_replay.cpp").read_text(encoding="utf-8")
+    walk = block(cache, "size_t program_cache_drop_idle() {")
+    build = block(draw, "VkPipeline build_graphics(const Program& p, const NvnState& s, const Targets& at, VkPrimitiveTopology topo, int part, bool* cold) {")
+    for text, needle, why in (
+            (walk, "std::unique_lock sk(shader_mu, std::try_to_lock);", "the walk waits for shader_mu on the presenting thread"),
+            (walk, "if (!sk.owns_lock()) return 0;", "the walk goes on without shader_mu"),
+            (walk, "if (!idle_s) return 0;", "the walk runs with the switch off"),
+            (walk, "p->ready.load(std::memory_order_acquire)", "the walk takes a program still being translated"),
+            (walk, "if (n >= kMost) break;", "a walk has no bound on the modules it lets go under the lock"),
+            (build, "const modules_pin{p, program_modules_pin(p)};", "build_graphics does not pin the program's modules"),
+            (build, "if (held) program_modules_unpin(p);", "build_graphics does not give its pin back"),
+            (build, "if (!modules_pin.held) return VK_NULL_HANDLE;", "build_graphics builds from modules let go"),
+            (replay, "program_cache_drop_idle();", "nothing runs the walk in play")):
+        if needle not in text:
+            raise SystemExit("FAIL: " + why + " (looked for: " + needle + ")")
+    if build.index("program_modules_pin(p)") > build.index(".module"):
+        raise SystemExit("FAIL: build_graphics reads a module before it pins them")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cxx", default=os.environ.get("CXX") or shutil.which("clang++") or shutil.which("g++") or "g++")
     args = parser.parse_args()
     check_load_work()
+    check_idle_walk()
 
     shader = (ROOT / "gpu/vk/vk_shader.cpp").read_text(encoding="utf-8")
     cache = (ROOT / "gpu/vk/vk_progcache.cpp").read_text(encoding="utf-8")
@@ -81,9 +107,11 @@ def main():
     functions += block(cache, "void program_cache_read(") + "\n"
     functions += "namespace {\nstd::mutex light_mu;\n}\n"
     functions += block(cache, "namespace module_remake {") + "\n"
+    functions += block(cache, "uint32_t drop_idle_modules_s(") + "\n"
     functions += block(cache, "bool program_modules_dropped(") + "\n"
     functions += block(cache, "bool program_cache_complete_graphics(") + "\n"
-    for m in ("bool drop_loaded_modules_on(", "int64_t program_cache_remade(", "size_t program_cache_drop_loaded("):
+    for m in ("bool drop_loaded_modules_on(", "int64_t program_cache_remade(", "size_t program_cache_drop_loaded(",
+              "bool program_modules_pin(", "void program_modules_unpin(", "size_t program_cache_drop_idle_one("):
         functions += block(cache, m) + "\n"
 
     flags = ["-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS"]
@@ -105,6 +133,14 @@ def main():
             print(("ok   " if got == want else "FAIL ") + "RX_VK_DROP_LOADED_MODULES=%s: %s" % (value, got))
             if got != want:
                 failed.append(str(value))
+        for value, want in ((None, "0"), ("45", "45"), ("0", "0"), ("-3", "0")):
+            env = dict(keep)
+            if value is not None:
+                env["RX_VK_DROP_IDLE_MODULES_S"] = value
+            got = subprocess.run([str(exe), "--idle"], capture_output=True, text=True, timeout=30, env=env).stdout.strip()
+            print(("ok   " if got == want else "FAIL ") + "RX_VK_DROP_IDLE_MODULES_S=%s: %s" % (value, got))
+            if got != want:
+                failed.append("idle " + str(value))
     if failed:
         print("FAIL: the switch")
         return 1

@@ -761,6 +761,10 @@ void programs_census_log(const char* when) {
         logf("vk: program loads at create (%s): %lld shader modules let go once their programs' noted pipelines were built, %lld "
              "programs' modules made again for a new pipeline state (RX_VK_DROP_LOADED_MODULES=0 keeps them)",
              when, n(c.load_modules_dropped), (long long)program_cache_remade());
+    if (drop_idle_modules_s())
+        logf("vk: programs in play (%s): %lld shader modules let go after %u s with no pipeline build asking for them "
+             "(RX_VK_DROP_IDLE_MODULES_S=0 keeps them)",
+             when, (long long)program_cache_idle_dropped(), drop_idle_modules_s());
     if (ids_on.load(std::memory_order_acquire))
         logf("vk: module identifiers (%s): %zu known, %lld learned in this run; %lld compute pipelines made by them at a create "
              "call, %lld asked that way were in no cache (their code read, as before)",

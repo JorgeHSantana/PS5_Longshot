@@ -96,6 +96,11 @@ struct Program {
     };
     std::vector<Answer> answers;
     uint64_t variant = 0;   // (a hash of the answers: key alone names all the variants of these stages)
+    // (longshot) program_cache_drop_idle: the pipeline builds reading its modules now, and when one last asked for them, in
+    // seconds of the steady clock (0: never). Read and written under module_remake's lock alone (vk_progcache.cpp), so
+    // they go with the program: a table by address would give a new program an old one's
+    mutable int module_pins = 0;
+    mutable uint32_t modules_asked_s = 0;
     mutable std::atomic<int64_t> wm_sig{-1};   // (longshot: what its write masks are made from, vk_draw.cpp program_wm_sig; -1: not asked yet)
     // (longshot) how many buffer, image and texel view descriptors its stages have, packed (draw_key.h desc_counts_pack); ~0: not counted yet
     mutable std::atomic<uint64_t> desc_counts{~0ull};
@@ -182,6 +187,22 @@ void program_cache_note_built(const Program& p);
 /// (longshot) p's graphics modules were let go (program_cache_drop_modules) and not made again yet: no pipeline is built from it
 /// until program_cache_complete_graphics has made them
 bool program_modules_dropped(const Program& p);
+/// (longshot) RX_VK_DROP_IDLE_MODULES_S: the seconds after which a graphics program read from the cache, with no pipeline build
+/// asking for its modules, lets them go in play (30 on the console; 0, off, elsewhere and when set to 0)
+uint32_t drop_idle_modules_s();
+/// (longshot) A pipeline build reads p's modules from here to program_modules_unpin: program_cache_drop_idle leaves them.
+/// false: they were let go (program_modules_dropped), nothing is pinned and nothing is to be built from p
+bool program_modules_pin(const Program& p);
+void program_modules_unpin(const Program& p);
+/// (longshot) One program of program_cache_drop_idle's walk: its graphics modules let go where a build asked for them once,
+/// none reads them now and the last asked idle_s seconds or more before now_s; as program_cache_drop_loaded otherwise
+/// (made again by program_cache_complete_graphics). Returns the modules destroyed
+size_t program_cache_drop_idle_one(Program& p, uint32_t now_s, uint32_t idle_s);
+/// (longshot) The walk, from the presenting thread every few seconds of play: every ready program's (shader_mu tried, not
+/// waited for). In a session of 32 minutes on a PS5 Pro (2026-11-21) the modules of programs read as the game first drew
+/// with them (program_pick) held 202 MiB of the title's heap, 4 MiB more a minute. Returns the modules destroyed
+size_t program_cache_drop_idle();
+int64_t program_cache_idle_dropped();
 /// (longshot) Every kept graphics and mesh program's key, in the file's order, no record read; *loaded: the variants in memory already
 std::vector<uint64_t> program_cache_keys(std::vector<Program*>* loaded);
 const Program* program_find(uint64_t key, uint64_t variant);

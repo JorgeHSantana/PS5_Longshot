@@ -323,17 +323,99 @@ void test_drop_loaded_zstd(const std::string& dir) {
     disk_zstd = false;
 }
 
+// (in play: a program read as the game first drew with it keeps its modules while a build reads them or asked for them
+// lately, lets them go once idle, and has them made again for a new state)
+void test_drop_idle(const std::string& dir) {
+    using namespace mkwvk;
+    const std::string path = dir + "/longshot_programs.idle.bin";
+    disk_zstd = false;
+    disk_end = -1;
+    disk_records.clear();
+    disk_out = std::fopen(path.c_str(), "wb");
+    CHECK(disk_out != nullptr);
+    const uint64_t header[2] = {0x31505348u, 0x123456789abcdef0ull};
+    std::fwrite(header, 8, 2, disk_out);
+    std::fflush(disk_out);
+    Program gfx;
+    gfx.key = 0x4001;
+    gfx.stages.resize(2);
+    gfx.stages[0].nvn_stage = 0, gfx.stages[0].vk_stage = VK_SHADER_STAGE_VERTEX_BIT;
+    gfx.stages[1].nvn_stage = 1, gfx.stages[1].vk_stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    std::vector<uint32_t> vs_spv(300), fs_spv(500);
+    for (size_t i = 0; i < vs_spv.size(); i++) vs_spv[i] = 0x30000000u + (uint32_t)i * 5;
+    for (size_t i = 0; i < fs_spv.size(); i++) fs_spv[i] = 0x40000000u + (uint32_t)i * 11;
+    program_cache_save(gfx, {vs_spv, fs_spv});
+    std::fclose(disk_out);
+    disk_out = nullptr;
+    disk_path = path;
+    disk_in = std::fopen(path.c_str(), "rb");
+    CHECK(disk_in != nullptr);
+    const size_t before = active_modules;
+    std::vector<std::unique_ptr<Program>> made;
+    program_cache_read(disk_in, &disk_mu, 0x4001, disk_records[0x4001], made);
+    CHECK(made.size() == 1 && active_modules == before + 2);
+    Program& g = *made[0];
+    CHECK(drop_idle_modules_s() == 30);   // (main sets it: off by default off the console)
+    const uint32_t now = module_remake::now_s();
+    // no build asked for them yet (its first pipeline is still to come): kept, however long
+    CHECK(program_cache_drop_idle_one(g, now + 1000, 30) == 0 && active_modules == before + 2);
+    // a build reads them: kept, however long
+    CHECK(program_modules_pin(g));
+    CHECK(program_cache_drop_idle_one(g, now + 1000, 30) == 0 && active_modules == before + 2);
+    CHECK(program_modules_pin(g));   // (two builds at once)
+    program_modules_unpin(g);
+    CHECK(program_cache_drop_idle_one(g, now + 1000, 30) == 0 && active_modules == before + 2);
+    program_modules_unpin(g);
+    // the build done less than the seconds ago: kept
+    CHECK(program_cache_drop_idle_one(g, now + 10, 30) == 0 && active_modules == before + 2);
+    // idle: let go; a build finds them gone and builds nothing; made again with the very SPIR-V
+    CHECK(program_cache_drop_idle_one(g, now + 100, 30) == 2 && active_modules == before && program_modules_dropped(g));
+    CHECK(!program_modules_pin(g));
+    CHECK(program_cache_drop_idle_one(g, now + 1000, 30) == 0);
+    const int64_t remade = program_cache_remade();
+    CHECK(program_cache_complete_graphics(g) && active_modules == before + 2 && !program_modules_dropped(g));
+    CHECK(module_words[g.stages[0].module] == vs_spv && module_words[g.stages[1].module] == fs_spv);
+    CHECK(program_cache_remade() == remade + 1);
+    // made again is asked for: kept for the seconds from there, with no build yet too; then let go again
+    CHECK(program_cache_drop_idle_one(g, now + 10, 30) == 0 && active_modules == before + 2);
+    CHECK(program_cache_drop_idle_one(g, now + 100, 30) == 2 && active_modules == before);
+    CHECK(program_cache_complete_graphics(g) && active_modules == before + 2);
+    // a stage with no place in the file (translated in this run): kept
+    const uint64_t words = g.stages[0].code_words;
+    g.stages[0].code_words = 0;
+    CHECK(program_cache_drop_idle_one(g, now + 100, 30) == 0 && active_modules == before + 2);
+    g.stages[0].code_words = words;
+    // a fallback program and a compute one are not the walk's
+    g.fallback = true;
+    CHECK(program_cache_drop_idle_one(g, now + 100, 30) == 0);
+    g.fallback = false, g.compute = true;
+    CHECK(program_cache_drop_idle_one(g, now + 100, 30) == 0 && active_modules == before + 2);
+    g.compute = false;
+    std::fclose(disk_in);
+    disk_in = nullptr;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     CHECK(argc == 2);
     const std::string arg = argv[1];
+    if (arg == "--idle") {   // (RX_VK_DROP_IDLE_MODULES_S as the process has it)
+        std::printf("%u\n", mkwvk::drop_idle_modules_s());
+        return 0;
+    }
+#ifdef _WIN32
+    _putenv_s("RX_VK_DROP_IDLE_MODULES_S", "30");
+#else
+    setenv("RX_VK_DROP_IDLE_MODULES_S", "30", 1);
+#endif
     if (arg == "--switch") {   // (RX_VK_DROP_LOADED_MODULES as the process has it: 1 on, 0 off)
         std::printf("%d\n", (int)mkwvk::drop_loaded_modules_on());
         return 0;
     }
     test_drop_loaded(arg);
     test_drop_loaded_zstd(arg);
+    test_drop_idle(arg);
     std::printf("PASS: a loaded program's shader modules let go once its noted pipelines are built, and remade from the file, "
                 "the compressed one too\n");
     return 0;
