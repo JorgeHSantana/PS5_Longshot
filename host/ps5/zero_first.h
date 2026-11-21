@@ -20,16 +20,20 @@
    thread alone */
 typedef int (*ps5_zf_map)(void **at, uint64_t size, int64_t phys, int fixed);
 typedef int (*ps5_zf_unmap)(void *at, uint64_t size);
+/* (a test's, or none) called once a mapping, before its zeros are written: with the order off the game can reach the
+   memory by then, with it on nothing is mapped where the game looks yet */
+typedef void (*ps5_zf_wait)(void);
 
 /* Maps size bytes of direct memory phys at want, all zeros. first: zeroed before they are mapped there (0: after, as it
    was). Returns 1: zeroed first; 2: zeroed at want, after it was mapped (first off, or no mapping of its own to be had);
    0: not mapped at want, *err the kernel's answer */
 static inline int ps5_map_zeroed(void *want, uint64_t size, int64_t phys, int first, ps5_zf_map map, ps5_zf_unmap unmap,
-                                 int *err) {
+                                 ps5_zf_wait wait, int *err) {
     int zeroed = 0;
     if (first) {
         void *own = NULL;
         if (map(&own, size, phys, 0) == 0 && own) {
+            if (wait) wait();
             memset(own, 0, size);
             unmap(own, size);
             zeroed = 1;
@@ -42,6 +46,7 @@ static inline int ps5_map_zeroed(void *want, uint64_t size, int64_t phys, int fi
         return 0;
     }
     if (zeroed) return 1;
+    if (wait) wait();
     memset(want, 0, size);
     return 2;
 }

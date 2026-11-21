@@ -138,6 +138,16 @@ static int zero_first_on(void) {
     }
     return !off;
 }
+/* (a test) HOS_PS5_ZERO_WAIT_US=<microseconds>: that long passes before a unit's zeros are written, in either order. With
+   the order as it was (HOS_PS5_ZERO_FIRST=0) it widens the time in which the game reaches the unit before its zeros, to
+   see whether the stores lost there are what ends the game as a save loads; with the order on there is no such time */
+static void zero_wait(void) {
+    const char *e = getenv("HOS_PS5_ZERO_WAIT_US");
+    const int us = e ? atoi(e) : 0;
+    if (us <= 0) return;
+    const double until = now_ms() + us / 1000.0;
+    while (now_ms() < until) {}
+}
 static uint64_t commit_maps, commit_late, commit_say = 4096;   /* (mappings made; zeroed after they were mapped; the next count said) */
 static double commit_ms_all;
 /* Maps fresh zeroed memory over every reserved unit of [lo, hi); window_lock held */
@@ -166,7 +176,7 @@ static int commit_units(uintptr_t lo, uintptr_t hi) {
             /* (zeroed before the game can reach it: the kernel hands direct memory out as it was left, PROBE.md, and a
                store another thread made between the mapping and the zeros was wiped: zero_first.h) */
             int r = 0;
-            const int how = ps5_map_zeroed(want, got, phys, zero_first_on(), guest_map, guest_unmap, &r);
+            const int how = ps5_map_zeroed(want, got, phys, zero_first_on(), guest_map, guest_unmap, zero_wait, &r);
             commit_maps++, commit_late += how == 2;
             if (!how) {
                 hos_ps5_klog_now("[ps5] guest commit: mapping %#llx+%#llx failed (%#x)", (unsigned long long)(uintptr_t)want,

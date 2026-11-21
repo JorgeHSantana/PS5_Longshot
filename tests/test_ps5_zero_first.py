@@ -7,6 +7,7 @@ later. The header's order is run here on Linux, the kernel's two calls stood in 
 - with the order off (HOS_PS5_ZERO_FIRST=0), or with no mapping of its own to be had, it is zeroed where the game looks,
   as before, and the answer says so;
 - a mapping the kernel refuses is told, with the kernel's answer;
+- a test's wait (HOS_PS5_ZERO_WAIT_US) comes once a mapping, before the zeros, in either order;
 - the race itself: a thread that stores in the unit as soon as it can keeps its store with the order on, every time; with
   the order off it loses it (counted, and expected on a machine with more than one processor).
 Then the source: commit_units maps through the header, and nothing zeroes a unit at the guest address after it.
@@ -35,7 +36,7 @@ CHECK = r"""
 #define SIZE (1u << 20)
 #define CHECKED(x) do { if (!(x)) { printf("FAIL line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
 
-static int fd, maps, unmaps, refuse_own, refuse_fixed, dirty_at_fixed, own_left;
+static int fd, maps, unmaps, refuse_own, refuse_fixed, dirty_at_fixed, own_left, fixed_made, waits, wait_saw_fixed, wait_saw_dirty;
 static void *own_at;
 
 static int file_reads_zero(int64_t phys, uint64_t size) {
@@ -52,6 +53,7 @@ static int fake_map(void **at, uint64_t size, int64_t phys, int fixed) {
         dirty_at_fixed = !file_reads_zero(phys, size);
         own_left = own_at != NULL;
         void *p = mmap(*at, size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, phys);
+        fixed_made = p == *at;
         return p == *at ? 0 : -1;
     }
     if (refuse_own) return -12;
@@ -65,6 +67,7 @@ static int fake_unmap(void *at, uint64_t size) {
     if (at == own_at) own_at = NULL;
     return munmap(at, size);
 }
+static void fake_wait(void) { waits++, wait_saw_fixed = fixed_made, wait_saw_dirty = !file_reads_zero(0, SIZE); }
 static void dirty(int64_t phys) {
     static unsigned char buf[SIZE];
     memset(buf, 0xAB, sizeof buf);
@@ -102,7 +105,7 @@ static int lost_stores(int first, int rounds) {
         CHECKED(pthread_create(&t, NULL, storer, NULL) == 0);
         pthread_barrier_wait(&go);
         int err = 0;
-        CHECKED(ps5_map_zeroed(want, SIZE, 0, first, fake_map, fake_unmap, &err) == (first ? 1 : 2));
+        CHECKED(ps5_map_zeroed(want, SIZE, 0, first, fake_map, fake_unmap, NULL, &err) == (first ? 1 : 2));
         pthread_join(t, NULL);
         pthread_barrier_destroy(&go);
         lost += *target != 0x1122334455667788ull;
@@ -119,7 +122,7 @@ int main(void) {
     /* the order on: zero already when it is mapped where the game looks, the own mapping gone by then */
     unsigned char *want = reserve();
     dirty(0), maps = unmaps = 0;
-    CHECKED(ps5_map_zeroed(want, SIZE, 0, 1, fake_map, fake_unmap, &err) == 1);
+    CHECKED(ps5_map_zeroed(want, SIZE, 0, 1, fake_map, fake_unmap, NULL, &err) == 1);
     CHECKED(!dirty_at_fixed && !own_left && maps == 2 && unmaps == 1 && all_zero(want));
     /* it is that memory, not other: a store shows in the file */
     want[5] = 7;
@@ -129,21 +132,21 @@ int main(void) {
     /* memory further on in the block, the first megabyte left as it is */
     want = reserve();
     dirty(0), dirty(SIZE);
-    CHECKED(ps5_map_zeroed(want, SIZE, SIZE, 1, fake_map, fake_unmap, &err) == 1);
+    CHECKED(ps5_map_zeroed(want, SIZE, SIZE, 1, fake_map, fake_unmap, NULL, &err) == 1);
     CHECKED(!dirty_at_fixed && all_zero(want) && !file_reads_zero(0, SIZE));
     munmap(want, SIZE);
 
     /* the order off: mapped with what it held, zeroed there, and the answer says so */
     want = reserve();
     dirty(0), maps = unmaps = 0;
-    CHECKED(ps5_map_zeroed(want, SIZE, 0, 0, fake_map, fake_unmap, &err) == 2);
+    CHECKED(ps5_map_zeroed(want, SIZE, 0, 0, fake_map, fake_unmap, NULL, &err) == 2);
     CHECKED(dirty_at_fixed && maps == 1 && unmaps == 0 && all_zero(want));
     munmap(want, SIZE);
 
     /* no mapping of its own to be had: as with the order off, never left unzeroed */
     want = reserve();
     dirty(0), refuse_own = 1;
-    CHECKED(ps5_map_zeroed(want, SIZE, 0, 1, fake_map, fake_unmap, &err) == 2);
+    CHECKED(ps5_map_zeroed(want, SIZE, 0, 1, fake_map, fake_unmap, NULL, &err) == 2);
     CHECKED(dirty_at_fixed && all_zero(want));
     refuse_own = 0;
     munmap(want, SIZE);
@@ -151,8 +154,20 @@ int main(void) {
     /* the kernel refuses the mapping at the guest address: told, with its answer */
     want = reserve();
     dirty(0), refuse_fixed = 1, err = 0;
-    CHECKED(ps5_map_zeroed(want, SIZE, 0, 1, fake_map, fake_unmap, &err) == 0 && err == -12);
+    CHECKED(ps5_map_zeroed(want, SIZE, 0, 1, fake_map, fake_unmap, NULL, &err) == 0 && err == -12);
     refuse_fixed = 0;
+    munmap(want, SIZE);
+
+    /* the test's wait: once, before the zeros; with the order on nothing is mapped where the game looks by then */
+    want = reserve();
+    dirty(0), waits = fixed_made = 0;
+    CHECKED(ps5_map_zeroed(want, SIZE, 0, 1, fake_map, fake_unmap, fake_wait, &err) == 1);
+    CHECKED(waits == 1 && !wait_saw_fixed && wait_saw_dirty && all_zero(want));
+    munmap(want, SIZE);
+    want = reserve();
+    dirty(0), waits = fixed_made = 0;
+    CHECKED(ps5_map_zeroed(want, SIZE, 0, 0, fake_map, fake_unmap, fake_wait, &err) == 2);
+    CHECKED(waits == 1 && wait_saw_fixed && wait_saw_dirty && all_zero(want));
     munmap(want, SIZE);
 
     struct sigaction sa;
@@ -197,7 +212,7 @@ def main():
     own = block(host, "static int guest_map(void **at, uint64_t size, int64_t phys, int fixed)")
     on = block(host, "static int zero_first_on(void)")
     checks = [
-        ("ps5_map_zeroed(want, got, phys, zero_first_on(), guest_map, guest_unmap, &r)" in commit,
+        ("ps5_map_zeroed(want, got, phys, zero_first_on(), guest_map, guest_unmap, zero_wait, &r)" in commit,
          "commit_units does not map a unit's memory through zero_first.h"),
         ("memset(" not in commit and "sceKernelMapDirectMemory" not in commit,
          "commit_units maps or zeroes a unit by itself, at the guest address"),
