@@ -80,6 +80,15 @@ def check_idle_walk():
             (replay, "program_cache_drop_idle();", "nothing runs the walk in play")):
         if needle not in text:
             raise SystemExit("FAIL: " + why + " (looked for: " + needle + ")")
+    # (Program's size is in the translator's stamp, translator_stamp: a field more there empties every player's program cache)
+    header = (ROOT / "gpu/vk/vk_shader.h").read_text(encoding="utf-8")
+    program = block(header, "struct Program {")
+    code = "\n".join(line.split("//")[0] for line in program.split("\n"))
+    if "module_pins" in code or "modules_asked" in code:
+        raise SystemExit("FAIL: the idle modules' pins are fields of Program again: its size is part of the translator's stamp")
+    shader = (ROOT / "gpu/vk/vk_shader.cpp").read_text(encoding="utf-8")
+    if "(uint32_t)sizeof(Program)" in block(shader, "uint64_t translator_stamp() {") and "use_of(" not in cache:
+        raise SystemExit("FAIL: Program's size is in the stamp and the pins have no table of their own")
     if build.index("program_modules_pin(p)") > build.index(".module"):
         raise SystemExit("FAIL: build_graphics reads a module before it pins them")
 

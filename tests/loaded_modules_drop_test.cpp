@@ -391,6 +391,17 @@ void test_drop_idle(const std::string& dir) {
     g.fallback = false, g.compute = true;
     CHECK(program_cache_drop_idle_one(g, now + 100, 30) == 0 && active_modules == before + 2);
     g.compute = false;
+    // another program at this one's address (the same memory, another key): it has neither the pin nor the time of the
+    // one before, so it is kept until a build asks for its own, and then let go with the first one's pin still counted
+    CHECK(program_modules_pin(g));
+    const uint64_t key = g.key;
+    g.key = 0x4002;
+    CHECK(program_cache_drop_idle_one(g, now + 1000, 30) == 0 && active_modules == before + 2);
+    CHECK(program_modules_pin(g));
+    program_modules_unpin(g);
+    CHECK(program_cache_drop_idle_one(g, now + 10, 30) == 0 && active_modules == before + 2);
+    CHECK(program_cache_drop_idle_one(g, now + 100, 30) == 2 && active_modules == before);
+    g.key = key;
     std::fclose(disk_in);
     disk_in = nullptr;
 }

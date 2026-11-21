@@ -1034,7 +1034,21 @@ std::unordered_set<KeyVariant, KeyVariantHash> built;   // (precompile_run built
 std::unordered_map<KeyVariant, Dropped, KeyVariantHash> dropped;
 std::atomic<bool> any{false};   // (set by program_cache_drop_modules or _drop_loaded: until then nothing here is looked up)
 std::atomic<int64_t> remade{0};   // (programs whose modules program_cache_complete_graphics made again)
-// (program_cache_drop_idle: a program's module_pins and modules_asked_s are read and written under mu)
+// (program_cache_drop_idle) the pipeline builds reading a program's modules now, and when one last asked for them, in
+// seconds of the steady clock (0: never); under mu. By the program's address and not in Program, whose size is part of
+// the translator's stamp. An entry is a program's while the key and the variant are its own: a new program at an old
+// one's address starts afresh
+struct Use {
+    uint64_t key = 0, variant = 0;
+    int pins = 0;
+    uint32_t asked_s = 0;
+};
+std::unordered_map<const Program*, Use> uses;
+inline Use& use_of(const Program& p) {
+    Use& u = uses[&p];
+    if (u.key != p.key || u.variant != p.variant) u = Use{p.key, p.variant, 0, 0};
+    return u;
+}
 std::atomic<int64_t> idle_dropped{0};   // (modules program_cache_drop_idle let go)
 inline uint32_t now_s() {
     return (uint32_t)std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count() + 1;
@@ -1063,8 +1077,11 @@ inline size_t drop_locked(Program& p) {
 inline size_t idle_locked(Program& p, uint32_t now_s, uint32_t idle_s) {
     if (p.compute || p.failed || p.fallback || p.stages.empty()) return 0;
     // (never asked for by a build: its first pipeline is still to come, kept. Pinned: a build reads them now)
-    if (!p.modules_asked_s || p.module_pins > 0) return 0;
-    if (now_s < p.modules_asked_s || now_s - p.modules_asked_s < idle_s) return 0;
+    const auto it = uses.find(&p);
+    if (it == uses.end() || it->second.key != p.key || it->second.variant != p.variant) return 0;
+    const Use& u = it->second;
+    if (!u.asked_s || u.pins > 0) return 0;
+    if (now_s < u.asked_s || now_s - u.asked_s < idle_s) return 0;
     return drop_locked(p);
 }
 }   // namespace module_remake
@@ -1105,7 +1122,7 @@ bool program_cache_complete_graphics(const Program& prog) {
     if (prog.failed) return false;
     if (drop_idle_modules_s()) {   // (asked for now: program_cache_drop_idle leaves its modules for its seconds from here)
         std::lock_guard rk(module_remake::mu);
-        prog.modules_asked_s = module_remake::now_s();
+        module_remake::use_of(prog).asked_s = module_remake::now_s();
     }
     if (!module_remake::any.load(std::memory_order_acquire)) return true;
     const module_remake::KeyVariant kv{prog.key, prog.variant};
@@ -1213,16 +1230,18 @@ bool program_modules_pin(const Program& p) {
     const module_remake::KeyVariant kv{p.key, p.variant};
     std::lock_guard rk(module_remake::mu);
     if (const auto it = module_remake::dropped.find(kv); it != module_remake::dropped.end() && it->second.program == &p) return false;
-    p.module_pins++;
-    p.modules_asked_s = module_remake::now_s();
+    module_remake::Use& u = module_remake::use_of(p);
+    u.pins++;
+    u.asked_s = module_remake::now_s();
     return true;
 }
 
 void program_modules_unpin(const Program& p) {
     if (!drop_idle_modules_s()) return;
     std::lock_guard rk(module_remake::mu);
-    if (p.module_pins > 0) p.module_pins--;
-    p.modules_asked_s = module_remake::now_s();
+    module_remake::Use& u = module_remake::use_of(p);
+    if (u.pins > 0) u.pins--;
+    u.asked_s = module_remake::now_s();
 }
 
 size_t program_cache_drop_idle_one(Program& p, uint32_t now_s, uint32_t idle_s) {

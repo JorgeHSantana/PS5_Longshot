@@ -96,11 +96,9 @@ struct Program {
     };
     std::vector<Answer> answers;
     uint64_t variant = 0;   // (a hash of the answers: key alone names all the variants of these stages)
-    // (longshot) program_cache_drop_idle: the pipeline builds reading its modules now, and when one last asked for them, in
-    // seconds of the steady clock (0: never). Read and written under module_remake's lock alone (vk_progcache.cpp), so
-    // they go with the program: a table by address would give a new program an old one's
-    mutable int module_pins = 0;
-    mutable uint32_t modules_asked_s = 0;
+    // (longshot: nothing is added here for program_cache_drop_idle. This struct's size is part of the translator's stamp
+    // (translator_stamp, vk_shader.cpp), and a field more makes every player's program cache another translator's: two
+    // fields here emptied one, 2026-11-21. Its pins and times are in a table beside it, vk_progcache.cpp module_remake)
     mutable std::atomic<int64_t> wm_sig{-1};   // (longshot: what its write masks are made from, vk_draw.cpp program_wm_sig; -1: not asked yet)
     // (longshot) how many buffer, image and texel view descriptors its stages have, packed (draw_key.h desc_counts_pack); ~0: not counted yet
     mutable std::atomic<uint64_t> desc_counts{~0ull};
