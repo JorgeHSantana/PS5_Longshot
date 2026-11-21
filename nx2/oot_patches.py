@@ -1485,31 +1485,37 @@ def patch_file(s, name, protect_hearts=False):
     d = patch_dynres(out)
     if d is not None:
         out = d
+        d = None   # (its copy of the text is let go: a 96 MB file held one for every patch made, 1.3 GB)
         counts["dynamic resolution branch"] += 1
         lines.append("oot_patches: dynamic resolution switch in " + name)
     t = patch_text_speed(out)
     if t is not None and t != out:
         out = t
+        t = None
         counts["text speed block"] += 1
         lines.append("oot_patches: text speed scale and text size in " + name)
     focus = patch_menu_focus(out) if protect_hearts else None
     if focus is not None:
         out = focus
+        focus = None
         counts["menu focus hook"] += 1
         lines.append("oot_patches: the menus' focus hook in " + name)
     tick = patch_menu_tick(out) if protect_hearts else None
     if tick is not None:
         out = tick
+        tick = None
         counts["menu tick hook"] += 1
         lines.append("oot_patches: the menus' update hook in " + name)
     draw = patch_text_draw(out) if protect_hearts else None
     if draw is not None:
         out = draw
+        draw = None
         counts["text draw hook"] += 1
         lines.append("oot_patches: the text boxes' draw hook in " + name)
     glyph = patch_glyph(out) if protect_hearts else None
     if glyph is not None:
         out = glyph
+        glyph = None
         counts["glyph hook"] += 1
         lines.append("oot_patches: the glyphs' hook in " + name)
     zs = patch_zstd_stream(out) if protect_hearts else None
@@ -1517,16 +1523,19 @@ def patch_file(s, name, protect_hearts=False):
         if zs != out:
             lines.append("oot_patches: the zstd stream decode's host hook in " + name)
         out = zs
+        zs = None
         counts["zstd stream hook"] += 1
     zf = patch_zstd_frames(out) if protect_hearts else None
     if zf is not None:
         if zf != out:
             lines.append("oot_patches: the zstd whole-buffer decode's host hook in " + name)
         out = zf
+        zf = None
         counts["zstd frames hook"] += 1
     layout = patch_text_layout(out) if protect_hearts else None
     if layout is not None:
         out = layout
+        layout = None
         counts["text layout hook"] += 1
         lines.append("oot_patches: the text boxes' layout hook in " + name)
     movie = patch_movie_frames(out)
@@ -1536,6 +1545,7 @@ def patch_file(s, name, protect_hearts=False):
         if movie != out:
             lines.append("oot_patches: the movie's frame count by the frames' time in " + name)
         out = movie
+        movie = None
     out, loops = patch_loop_steps(out)
     if loops:
         lines.append("oot_patches: %d animation clock(s) with whole frames for a loop of one frame in %s" % (loops, name))
@@ -1549,6 +1559,7 @@ def patch_file(s, name, protect_hearts=False):
         if ocw != out:
             lines.append("oot_patches: the ocarina note wait in " + name)
         out = ocw
+        ocw = None
     out, n = fixed_scale(out)
     if n:
         counts["fixed path's scale"] += 1
@@ -1556,26 +1567,31 @@ def patch_file(s, name, protect_hearts=False):
     life = patch_life(out) if protect_hearts else None
     if life is not None:
         out = life
+        life = None
         counts["player heart protection"] += 1
         lines.append("oot_patches: player heart protection in " + name)
     move = patch_movement(out) if protect_hearts else None
     if move is not None:
         out = move
+        move = None
         counts["player flight"] += 1
         lines.append("oot_patches: player flight in " + name)
     rotation = patch_flight_rotation(out) if protect_hearts else None
     if rotation is not None:
         out = rotation
+        rotation = None
         counts["player flight rotation"] += 1
         lines.append("oot_patches: player flight rotation in " + name)
     mouse = patch_mouse_camera(out) if protect_hearts else None
     if mouse is not None:
         out = mouse
+        mouse = None
         counts["mouse camera"] += 1
         lines.append("oot_patches: native mouse camera in " + name)
     center = patch_camera_centering(out) if protect_hearts else None
     if center is not None:
         out = center
+        center = None
         counts["disable camera centering"] += 1
         lines.append("oot_patches: disable camera centering switch in " + name)
     if protect_hearts and "if (hos_oot_trace_save(c)) return;" not in out:
@@ -1591,15 +1607,18 @@ def patch_file(s, name, protect_hearts=False):
         if opening != out:
             lines.append("oot_patches: the opening skip at %d function(s) in %s" % (n, name))
         out = opening
+        opening = None
     speed = patch_cct_speed(out) if protect_hearts else None
     if speed is not None:
         if speed[0] != out:
             lines.append("oot_patches: movement speed in " + name)
         out = speed[0]
         counts["speed hooks"] += speed[1]
+        speed = None
     view = patch_view(out) if protect_hearts else None
     if view is not None:
         out = view
+        view = None
         counts["free camera"] += 1
         lines.append("oot_patches: free camera in " + name)
     scene = patch_scene_format(out) if protect_hearts else None
@@ -1608,11 +1627,13 @@ def patch_file(s, name, protect_hearts=False):
         if scene != out:
             lines.append("oot_patches: the scene buffer's format for native HDR in " + name)
         out = scene
+        scene = None
     if protect_hearts:   # (found by name alone: in another build these addresses are other functions)
         made, n = patch_camera_speed(out)
         counts["camera speed"] += n
         if made != out:
             out = made
+            made = None
             lines.append("oot_patches: camera speed at %d function(s) in %s" % (n, name))
     out, sites = patch_frame_seconds(out)
     counts["step sites"] += out.count(STEP_MARK)   # (made now, or by an earlier run over this file)
@@ -1624,11 +1645,13 @@ def patch_file(s, name, protect_hearts=False):
     if heap != out:
         lines.append("oot_patches: heap-full retries of the OptimizeChangeBank allocations in " + name)
     out = heap
+    heap = None
     voice, found = patch_voice_option(out) if protect_hearts else (out, 0)
     counts["voice option check"] += found
     if voice != out:
         lines.append("oot_patches: the Voice Language option followed after option.sav is read in " + name)
     out = voice
+    voice = None
     out, whole = patch_whole_frames(out)
     counts["whole sites"] += out.count(WHOLE_MARK)   # (made now, or by an earlier run over this file)
     if whole:
@@ -1638,66 +1661,79 @@ def patch_file(s, name, protect_hearts=False):
     if sound != out:
         lines.append("oot_patches: the sound job at 60 Hz above 60 fps in " + name)
     out = sound
+    sound = None
     bgm, found = patch_bgm_time(out)
     counts["music manager time"] += found
     if bgm != out:
         lines.append("oot_patches: the music manager's whole step above 60 fps in " + name)
     out = bgm
+    bgm = None
     texc, found = patch_tex_compact(out)
     counts["texture compaction"] += found
     if texc != out:
         lines.append("oot_patches: the texture heap's compaction asked for through the host in " + name)
     out = texc
+    texc = None
     ocbh, found = patch_ocb_hold(out)
     counts["preload choice"] += found
     if ocbh != out:
         lines.append("oot_patches: the preload manager's choice of a neighbouring map through the host in " + name)
     out = ocbh
+    ocbh = None
     flags, found = patch_bgm_flags(out)
     counts["music manager flags"] += found
     if flags != out:
         lines.append("oot_patches: the music manager's change flags kept above 60 fps in " + name)
     out = flags
+    flags = None
     barrier, found = patch_barrier_wait(out)
     counts["job barrier waits"] += found
     if barrier != out:
         lines.append("oot_patches: the job barriers' sleeps and mask ORs through the host in " + name)
     out = barrier
+    barrier = None
     solver, found = patch_solver_steps(out)
     counts["solver sites"] += found
     if solver != out:
         lines.append("oot_patches: the solver steps rounded up above 60 fps in " + name)
     out = solver
+    solver = None
     cloth, found = patch_cloth_time(out)
     counts["cloth time"] += found
     if cloth != out:
         lines.append("oot_patches: the cloth's time below 60 fps in " + name)
     out = cloth
+    cloth = None
     solve, found = patch_cloth_solve(out)
     counts["cloth solve"] += found
     if solve != out:
         lines.append("oot_patches: the cloth's solves above 60 fps in " + name)
     out = solve
+    solve = None
     turn, found = patch_turn_rate(out)
     counts["saved turn rate"] += found
     if turn != out:
         lines.append("oot_patches: the saved steering rate above 60 fps in " + name)
     out = turn
+    turn = None
     horse, found = patch_horse_jump(out)
     counts["horse jump step"] += found
     if horse != out:
         lines.append("oot_patches: a horse's jump blend above 60 fps in " + name)
     out = horse
+    horse = None
     floor, found = patch_floor_carry(out)
     counts["floor carry"] += found
     if floor != out:
         lines.append("oot_patches: a moving floor's carry above 60 fps in " + name)
     out = floor
+    floor = None
     cue, found = patch_song_cue(out)
     counts["song note flag"] += found
     if cue != out:
         lines.append("oot_patches: the song playbacks' note flag once a note above 60 fps in " + name)
     out = cue
+    cue = None
     return out, counts, lines
 
 
