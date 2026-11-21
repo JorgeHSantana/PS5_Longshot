@@ -1332,6 +1332,7 @@ static void *zero_trim_watch(void *unused) {
     uint64_t total = 0;
     for (;;) {
         sceKernelUsleep(2000000);
+        if (!__atomic_load_n(&window_reserved, __ATOMIC_ACQUIRE)) continue;
         const uint64_t room = direct_room_now(NULL);
         if (room >= line) continue;
         const double t0 = now_ms();
@@ -1353,7 +1354,7 @@ static void *zero_trim_watch(void *unused) {
     return NULL;
 }
 static void zero_trim_start(void) {
-    if (!zero_trim_on() || !window_reserved) return;
+    if (!zero_trim_on()) return;   /* (the window is reserved later, by the game's own start: the watch waits for it) */
     uint8_t *marks = calloc(GUEST_UNITS, 1);
     uint32_t *pins = calloc(GUEST_UNITS, sizeof *pins);
     if (!marks || !pins) return;

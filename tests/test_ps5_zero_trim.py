@@ -39,7 +39,7 @@ def main():
     on = block(host, "static int zero_trim_on(void)")
     need('getenv("HOS_PS5_ZERO_TRIM")' in on and 'strcmp(e, "0") != 0' in on and "return e && *e" in on, "it is off unless HOS_PS5_ZERO_TRIM is set, and off for 0")
     start = block(host, "static void zero_trim_start(void)")
-    need(start.index("if (!zero_trim_on() || !window_reserved) return;") < start.index("pthread_create"), "off: no thread, no tables")
+    need(start.index("if (!zero_trim_on()) return;") < start.index("calloc(") < start.index("pthread_create"), "off: no thread, no tables")
     floor = block(host, "void hos_ps5_memory_floor_start(void)")
     need("zero_trim_start();" in floor, "it starts where the floor does, after longshot_env.txt is read")
 
@@ -71,6 +71,8 @@ def main():
     need("if (sig == SIGSEGV && !(uc->uc_mcontext.mc_err & 1) && hos_ps5_unit_backed((uintptr_t)si->si_addr)) return;" in signal,
          "a touch of a unit unmapped for its look is no longer tried again by the signal handler")
     watch = block(host, "static void *zero_trim_watch(void *unused)")
+    need(watch.index("if (!__atomic_load_n(&window_reserved, __ATOMIC_ACQUIRE)) continue;") < watch.index("zero_trim_pass("),
+         "no pass before the window is reserved (the floor starts before the game reserves it)")
     need("if (room >= line) continue;" in watch and '"HOS_PS5_ZERO_TRIM_ROOM_MB", 1536' in watch, "it only acts while memory is short")
     for f in failures:
         print("FAIL:", f)
