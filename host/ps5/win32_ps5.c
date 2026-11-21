@@ -66,6 +66,10 @@ enum { U_RESERVED = 0, U_COMMITTED = 1 };
 static uint8_t *unit_state;                   /* GUEST_UNITS bytes, made with the reservation */
 static uint8_t *unit_ahead;                   /* (HOS_PS5_ZERO_SCAN) 1: backed by hos_ps5_commit_now, not by a touch */
 static int64_t *unit_phys;                    /* a committed unit's direct memory (for its decommit) */
+static uint8_t *unit_trim;                    /* (HOS_PS5_ZERO_TRIM) 1: given back as all zeros; 2: touched again since: kept */
+static uint32_t *unit_pin;                    /* (HOS_PS5_ZERO_TRIM) the trim's pass when hos_ps5_commit_now last asked for it */
+static uint32_t trim_pass_no = 64;            /* (above the pin's span: a unit never asked for is not one just asked for) */
+static uint64_t trim_refaults;
 static int64_t *free_units;                   /* direct memory of decommitted units, taken first by the next commits */
 static size_t free_count, free_cap;
 static int window_reserved;
@@ -150,6 +154,7 @@ static int commit_units(uintptr_t lo, uintptr_t hi) {
             memset(want, 0, got);   /* (the kernel hands direct memory out as it was left: PROBE.md) */
             for (uint64_t k = 0; k < got / UNIT; k++) {
                 unit_phys[u + k] = phys + (int64_t)(k * UNIT);
+                if (unit_trim && unit_trim[u + k] == 1) unit_trim[u + k] = 2, trim_refaults++;   /* (zero trim: kept now) */
                 __atomic_store_n(&unit_state[u + k], U_COMMITTED, __ATOMIC_RELEASE);
             }
             committed_bytes += got;
@@ -317,6 +322,9 @@ int hos_ps5_commit_now(void *addr, size_t size) {
     if (window_reserved && unit_ahead)   /* (HOS_PS5_ZERO_SCAN: the units backed here before the game touched them) */
         for (uint64_t u = (a - HOS_PS5_GUEST_LO) / UNIT; u < (a + size - HOS_PS5_GUEST_LO + UNIT - 1) / UNIT; u++)
             if (unit_state[u] != U_COMMITTED) unit_ahead[u] = 1;
+    if (window_reserved && unit_pin)     /* (zero trim: what the kernel or the GPU is about to use is left alone for a while) */
+        for (uint64_t u = (a - HOS_PS5_GUEST_LO) / UNIT; u < (a + size - HOS_PS5_GUEST_LO + UNIT - 1) / UNIT; u++)
+            unit_pin[u] = trim_pass_no;
     const int ok = window_reserved && commit_units_wait(a & ~(uintptr_t)(UNIT - 1), a + size);
     pthread_mutex_unlock(&window_lock);
     return ok;
@@ -1196,6 +1204,169 @@ uint64_t hos_ps5_direct_room(void) {
     return __atomic_load_n(&room, __ATOMIC_RELAXED);
 }
 
+/* ---- HOS_PS5_ZERO_TRIM=1: guest units that hold nothing but zeros go back to the window while memory is short ----
+   The game's pages only grow in a session: 4.9 GiB a minute in and 7.1 GiB after 33 minutes of play, when the floor closed the
+   title (PS5 Pro, 2026-11-20), and 1,232 MiB of those 7.1 GiB held only zeros (HOS_PS5_ZERO_SCAN). A unit that is all zeros
+   reads the same once unmapped: the first touch backs it again with zeroed memory (mkw_glue.c commit_on_touch). So, while
+   less than HOS_PS5_ZERO_TRIM_ROOM_MB is free (1536), a pass every HOS_PS5_ZERO_TRIM_S seconds (20) gives such units' direct
+   memory back to the window, which hands it to the next commits before it takes any more of the console's.
+
+   A run of units is unmapped first and its direct memory then read through a mapping of its own: the game may write between
+   a look and the unmap, and after the unmap nobody can (a touch faults and is tried again, or waits for the window's lock in
+   its commit). Zeros: the run is given back. Anything else: it is mapped back where it was, as it was, and the pass goes on.
+   Left alone: units a GPU import holds (the device faults on pages gone under an import, hos_mem.c: asked of the renderer
+   without the window's lock, which its threads wait for under their own in hos_ps5_commit_now), units hos_ps5_commit_now
+   asked for in the last few passes (a file read's buffer or an import on its way: the kernel does not fault its way in), units
+   the game made read-only or unreadable, and units touched again after a trim (each costs one fault, once). */
+#define TRIM_PIN_PASSES 8u                    /* passes a unit is left alone after hos_ps5_commit_now asked for it */
+#define TRIM_RUN 256u                         /* units given back in one piece at most: 16 MiB under the lock */
+#define TRIM_SPAN 16u                         /* units the renderer is asked about at a time: 1 MiB */
+int rx_guest_imported(uint64_t lo, uint64_t hi);   /* (host/rx_backend.c: guest addresses) */
+
+static int zero_trim_on(void) {
+    const char *e = getenv("HOS_PS5_ZERO_TRIM");
+    return e && *e && strcmp(e, "0") != 0;
+}
+static uint64_t zero_trim_env(const char *name, uint64_t otherwise) {
+    const char *e = getenv(name);
+    return e && *e ? strtoull(e, NULL, 10) : otherwise;
+}
+
+/* Whether a committed unit can go: not kept, not asked for lately, readable and writable, and all zeros as read now.
+   window_lock held */
+static int trim_candidate(uint64_t k) {
+    if (unit_state[k] != U_COMMITTED || unit_trim[k] == 2 || trim_pass_no - unit_pin[k] < TRIM_PIN_PASSES) return 0;
+    void *at = (void *)(HOS_PS5_GUEST_LO + k * UNIT), *start = NULL, *end = NULL;
+    uint32_t prot = 0;
+    const uint32_t rw = PS5_KERNEL_PROT_CPU_READ | PS5_KERNEL_PROT_CPU_WRITE;
+    if (sceKernelQueryMemoryProtection(at, &start, &end, &prot) != 0 || (prot & rw) != rw || (uintptr_t)end < (uintptr_t)at + UNIT)
+        return 0;
+    const uint64_t *p = at;
+    size_t i = 0;
+    while (i < UNIT / 8 && !p[i]) i++;
+    return i == UNIT / 8;
+}
+
+/* n bytes of direct memory read through a mapping of their own: 1 all zeros, 0 not, -1 not mapped */
+static int direct_reads_zero(int64_t phys, uint64_t n) {
+    void *at = NULL;
+    if (sceKernelMapDirectMemory(&at, n, PS5_KERNEL_PROT_CPU_READ, 0, phys, UNIT) != 0 || !at) return -1;
+    const uint64_t *p = at;
+    uint64_t i = 0;
+    while (i < n / 8 && !p[i]) i++;
+    sceKernelMunmap(at, n);
+    return i == n / 8;
+}
+
+/* One pass over the window. Returns the bytes given back; *changed the bytes that were zeros at the look and not once
+   unmapped (mapped back), *held the bytes of backed spans the renderer has imported */
+static uint64_t zero_trim_pass(uint64_t *changed, uint64_t *held) {
+    static uint8_t imported[1024 / TRIM_SPAN];
+    uint64_t trimmed = 0;
+    *changed = *held = 0;
+    for (uint64_t u = 0; u < GUEST_UNITS; u += 1024) {
+        int any = 0;
+        for (uint64_t s = 0; s < 1024 / TRIM_SPAN; s++) {   /* (before the lock: see above) */
+            const uint64_t k = u + s * TRIM_SPAN;
+            uint64_t backed = 0;
+            for (uint64_t j = k; j < k + TRIM_SPAN; j++) backed += __atomic_load_n(&unit_state[j], __ATOMIC_ACQUIRE) == U_COMMITTED;
+            imported[s] = backed ? rx_guest_imported(k * UNIT, (k + TRIM_SPAN) * UNIT) != 0 : 1;
+            if (backed && imported[s]) *held += backed * UNIT;
+            any |= backed && !imported[s];
+        }
+        if (!any) continue;
+        pthread_mutex_lock(&window_lock);
+        for (uint64_t k = u; k < u + 1024;) {
+            if (imported[(k - u) / TRIM_SPAN] || !trim_candidate(k)) { k++; continue; }
+            uint64_t n = 1;
+            while (n < TRIM_RUN && k + n < u + 1024 && !imported[(k + n - u) / TRIM_SPAN] &&
+                   unit_phys[k + n] == unit_phys[k] + (int64_t)(n * UNIT) && trim_candidate(k + n))
+                n++;
+            if (free_count + n > free_cap) {
+                size_t cap = free_cap ? free_cap * 2 : 65536;
+                while (cap < free_count + n) cap *= 2;
+                int64_t *grown = realloc(free_units, cap * sizeof *grown);
+                if (!grown) { k += n; continue; }
+                free_units = grown, free_cap = cap;
+            }
+            void *const place = (void *)(HOS_PS5_GUEST_LO + k * UNIT);
+            const int64_t phys = unit_phys[k];
+            /* (the units stay committed in the table until their zeros are known: a touch meanwhile is tried again by the
+               signal handler, on_signal, and finds them mapped back or, reserved by then, commits them afresh) */
+            void *again = place;
+            if (sceKernelMunmap(place, n * UNIT) != 0) { k += n; continue; }   /* (still mapped: nothing changed) */
+            const int reserved = sceKernelReserveVirtualRange(&again, n * UNIT, PS5_KERNEL_MAP_FIXED, UNIT) == 0 && again == place;
+            if (reserved && direct_reads_zero(phys, n * UNIT) == 1) {
+                for (uint64_t j = 0; j < n; j++) {
+                    __atomic_store_n(&unit_state[k + j], U_RESERVED, __ATOMIC_RELEASE);
+                    free_units[free_count++] = phys + (int64_t)(j * UNIT);
+                    unit_trim[k + j] = 1;
+                }
+                committed_bytes -= n * UNIT;
+                trimmed += n * UNIT;
+            } else {   /* (written between the look and the unmap, or not read: back where it was, with what it holds) */
+                void *at = place;
+                const int r = sceKernelMapDirectMemory(&at, n * UNIT, PS5_KERNEL_PROT_CPU_READ | PS5_KERNEL_PROT_CPU_WRITE | GPU_RW,
+                                                       PS5_KERNEL_MAP_FIXED, phys, UNIT);
+                if (r || at != place) {
+                    /* (never seen: said loudly, and the units read as reserved, backed afresh when touched) */
+                    hos_ps5_klog_now("[ps5] zero trim: %#llx+%#llx could not be mapped back (%#x): the game loses what it held",
+                                     (unsigned long long)(uintptr_t)place, (unsigned long long)(n * UNIT), (unsigned)r);
+                    for (uint64_t j = 0; j < n; j++) __atomic_store_n(&unit_state[k + j], U_RESERVED, __ATOMIC_RELEASE);
+                    committed_bytes -= n * UNIT;
+                }
+                *changed += n * UNIT;
+            }
+            k += n;
+        }
+        pthread_mutex_unlock(&window_lock);
+    }
+    return trimmed;
+}
+
+static uint64_t direct_room_now(uint64_t *pieces);
+static void *zero_trim_watch(void *unused) {
+    (void)unused;
+    const uint64_t line = zero_trim_env("HOS_PS5_ZERO_TRIM_ROOM_MB", 1536) << 20;
+    const uint64_t every = zero_trim_env("HOS_PS5_ZERO_TRIM_S", 20);
+    uint64_t total = 0;
+    for (;;) {
+        sceKernelUsleep(2000000);
+        const uint64_t room = direct_room_now(NULL);
+        if (room >= line) continue;
+        const double t0 = now_ms();
+        uint64_t changed = 0, held = 0;
+        const uint64_t trimmed = zero_trim_pass(&changed, &held);
+        pthread_mutex_lock(&window_lock);
+        trim_pass_no++;
+        const uint64_t again = trim_refaults, kept = (uint64_t)free_count * UNIT, backed = committed_bytes;
+        pthread_mutex_unlock(&window_lock);
+        total += trimmed;
+        fprintf(stderr, "[ps5] zero trim: %llu MiB of zeroed guest units given back in %.0f ms with %llu MiB free (%llu MiB in "
+                "all; %llu KiB written meanwhile and left, %llu MiB under GPU imports not looked at, %llu units touched again and "
+                "kept from then on); guest pages %llu MiB, the window keeps %llu MiB for its next commits\n",
+                (unsigned long long)(trimmed >> 20), now_ms() - t0, (unsigned long long)(room >> 20),
+                (unsigned long long)(total >> 20), (unsigned long long)(changed >> 10), (unsigned long long)(held >> 20),
+                (unsigned long long)again, (unsigned long long)(backed >> 20), (unsigned long long)(kept >> 20));
+        if (every > 2) sceKernelUsleep((every - 2) * 1000000);
+    }
+    return NULL;
+}
+static void zero_trim_start(void) {
+    if (!zero_trim_on() || !window_reserved) return;
+    uint8_t *marks = calloc(GUEST_UNITS, 1);
+    uint32_t *pins = calloc(GUEST_UNITS, sizeof *pins);
+    if (!marks || !pins) return;
+    pthread_mutex_lock(&window_lock);
+    unit_trim = marks, unit_pin = pins;
+    pthread_mutex_unlock(&window_lock);
+    fprintf(stderr, "[ps5] zero trim: on (HOS_PS5_ZERO_TRIM=1): zeroed guest units go back to the window under %llu MiB free, a "
+            "pass every %llu s\n", (unsigned long long)zero_trim_env("HOS_PS5_ZERO_TRIM_ROOM_MB", 1536),
+            (unsigned long long)zero_trim_env("HOS_PS5_ZERO_TRIM_S", 20));
+    pthread_t t;
+    if (pthread_create(&t, NULL, zero_trim_watch, NULL) == 0) pthread_detach(t);
+}
+
 /* ---- the memory floor: the title closes itself before the console runs out of direct memory ----
    A title that takes the last of its direct memory does not always just crash: on a base PS5 (12 GiB for the title) entering
    Castle Town took the whole console down twice (firmware 12.60, issue #4, measured by morpheus302). So a thread watches what is
@@ -1271,6 +1442,7 @@ static void *memory_floor_watch(void *unused) {
 }
 /* (host/hos_main.c: after longshot_env.txt is read, which may set the floor) */
 void hos_ps5_memory_floor_start(void) {
+    zero_trim_start();   /* (its own switch, off unless asked for) */
     if (!floor_bytes()) {
         fprintf(stderr, "[ps5] memory floor: off (HOS_PS5_MEM_FLOOR_MB=0)\n");
         return;
