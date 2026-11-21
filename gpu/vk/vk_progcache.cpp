@@ -603,8 +603,12 @@ void program_cache_read(FILE* in, std::mutex* mu, uint64_t key, const std::vecto
             const uint8_t* const code_p = r.p;
             std::vector<uint32_t> spirv;
             r.list(spirv);
-            if (!(d.kind & kCompressedKind) && !spirv.empty()) {
-                st.code_at = d.at + (int64_t)(code_p + 8 - payload);
+            if (!spirv.empty()) {
+                // (a compressed record's, the console's: the code's offset in the unpacked record, negative (-offset - 1);
+                // program_cache_complete_graphics unpacks the record again. With no place kept, no module read from
+                // the compressed cache was ever let go: 676 MiB of them in a 33 minute session on a PS5 Pro, 2026-11-20)
+                const int64_t code_off = (int64_t)(code_p + 8 - payload);
+                st.code_at = (d.kind & kCompressedKind) ? -code_off - 1 : d.at + code_off;
                 st.code_words = spirv.size();
                 st.record_at = d.at, st.record_size = d.size;
             }
@@ -1028,7 +1032,8 @@ struct Dropped {
 std::mutex mu;
 std::unordered_set<KeyVariant, KeyVariantHash> built;   // (precompile_run built their noted graphics pipelines)
 std::unordered_map<KeyVariant, Dropped, KeyVariantHash> dropped;
-std::atomic<bool> any{false};   // (set by program_cache_drop_modules: until then, and on Windows, nothing here is looked up)
+std::atomic<bool> any{false};   // (set by program_cache_drop_modules or _drop_loaded: until then nothing here is looked up)
+std::atomic<int64_t> remade{0};   // (programs whose modules program_cache_complete_graphics made again)
 }   // namespace module_remake
 
 void program_cache_note_built(const Program& p) {
@@ -1071,6 +1076,8 @@ bool program_cache_complete_graphics(const Program& prog) {
     // (each stage's record head is checked before its code is read: a stale place is a failure, not another program's code)
     int64_t checked_at = -1;
     bool ok = true;
+    std::vector<uint8_t> plain;   // (a compressed record unpacked: once for the program's stages)
+    int64_t plain_at = -1;
     std::vector<VkShaderModule> made(prog.stages.size(), VK_NULL_HANDLE);
     for (size_t i = 0; ok && i < prog.stages.size(); i++) {
         const Stage& st = prog.stages[i];
@@ -1082,7 +1089,18 @@ bool program_cache_complete_graphics(const Program& prog) {
             checked_at = st.record_at;
         }
         std::vector<uint32_t> spirv((size_t)st.code_words);
-        ok = ok && read_at(st.code_at, spirv.data(), spirv.size() * 4);
+        if (ok && st.code_at < 0) {   // (a compressed record: unpacked again, the code copied out of it)
+            if (plain_at != st.record_at) {
+                ok = own_in ? zstd_record_plain(own_in, nullptr, prog.key, st.record_at, plain)
+                            : zstd_record_plain(disk_in, &disk_mu, prog.key, st.record_at, plain);
+                plain_at = ok ? st.record_at : -1;
+            }
+            const uint64_t off = (uint64_t)(-st.code_at - 1);
+            ok = ok && off <= plain.size() && spirv.size() * 4 <= plain.size() - off;
+            if (ok) std::memcpy(spirv.data(), plain.data() + off, spirv.size() * 4);
+        } else {
+            ok = ok && read_at(st.code_at, spirv.data(), spirv.size() * 4);
+        }
         if (ok) made[i] = make_module(spirv, prog.key, nullptr);
         if (!made[i]) {
             ok = false;
@@ -1116,7 +1134,38 @@ bool program_cache_complete_graphics(const Program& prog) {
         else vkDestroyShaderModule(dev.device, made[i], nullptr);
     }
     module_remake::dropped.erase(it);
+    module_remake::remade.fetch_add(1, std::memory_order_relaxed);
     return true;
+}
+
+bool drop_loaded_modules_on() {
+    // (unset: on; set: as env_on reads it, 0/off/false/no keeps them. Upstream's env_on_or, written out: this tree's
+    // longshot_env.h has none, and that file is of the translator's stamp)
+    static const bool on = !getenv("RX_VK_DROP_LOADED_MODULES") || ::env_on("RX_VK_DROP_LOADED_MODULES");
+    return on;
+}
+
+int64_t program_cache_remade() { return module_remake::remade.load(std::memory_order_relaxed); }
+
+size_t program_cache_drop_loaded(Program& p) {
+    if (p.compute || p.failed || p.fallback || p.stages.empty()) return 0;
+    for (const Stage& st : p.stages)
+        if (st.module && (!st.code_words || !st.record_size || !st.code_at)) return 0;   // (not remade from the file: kept)
+    const module_remake::KeyVariant kv{p.key, p.variant};
+    std::lock_guard rk(module_remake::mu);
+    if (const auto it = module_remake::dropped.find(kv); it != module_remake::dropped.end() && it->second.program != &p)
+        return 0;   // (one program let go by key and variant: another of the same ones keeps its modules)
+    // (before the first module goes: a pipeline build asks the table from here on)
+    module_remake::any.store(true, std::memory_order_release);
+    size_t n = 0;
+    for (Stage& st : p.stages) {
+        if (!st.module) continue;
+        vkDestroyShaderModule(dev.device, st.module, nullptr);
+        st.module = VK_NULL_HANDLE;
+        n++;
+    }
+    if (n) module_remake::dropped[kv] = module_remake::Dropped{&p, false};
+    return n;
 }
 
 size_t program_cache_drop_modules() {

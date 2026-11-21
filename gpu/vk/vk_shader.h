@@ -28,9 +28,10 @@ struct Stage {
     // the translator's stamp: a change there translates every player's programs again
     mutable uint32_t phis = 0;
     mutable uint32_t calls = 0;   // (longshot) its OpFunctionCall instructions, noted with the phis (fallback_size_policy.h)
-    // (longshot) where its SPIR-V is in longshot_programs.bin, and how many words (0: compressed or translated in this run, so
-    // its module stays): once precompile_run has built its pipelines, its module can be let go on Linux and made again from the
-    // file if play ever builds a new pipeline state variant for this program
+    // (longshot) where its SPIR-V is in longshot_programs.bin, and how many words (0: translated in this run, so its module
+    // stays): once its noted pipelines are built, its module can be let go and made again from the file if play ever builds a
+    // new pipeline state variant for this program. From the compressed cache code_at is negative: -(the code's offset in
+    // the unpacked record) - 1, the record at record_at
     int64_t code_at = 0;
     uint64_t code_words = 0;
     // (longshot) the record it was read from (its payload's position and stored size): its head is checked before code_at is read
@@ -166,6 +167,15 @@ bool program_cache_complete_graphics(const Program& p);
 /// (longshot) Lets go of the VkShaderModules of ready programs whose pipelines are built and whose stages can be remade from
 /// longshot_programs.bin (or are compute stages that need no another pipeline); returns how many modules were destroyed
 size_t program_cache_drop_modules();
+/// (longshot) A graphics program the load at create just read (vk_programs.cpp load_work), every noted pipeline of its variant built
+/// from the caches: its vertex and fragment modules let go now, as program_cache_drop_modules lets a precompiled one's go, where
+/// every stage can be remade from longshot_programs.bin (program_cache_complete_graphics, on the worker that builds a new state
+/// variant in play). Not a fallback program's, not one already let go under another program. Returns the modules destroyed
+size_t program_cache_drop_loaded(Program& p);
+/// (longshot) Whether the load at create lets its programs' modules go (RX_VK_DROP_LOADED_MODULES: 1 on, 0 off; on by default)
+bool drop_loaded_modules_on();
+/// (longshot) Modules made again for programs whose modules were let go (program_cache_complete_graphics), for the log
+int64_t program_cache_remade();
 /// (longshot) precompile_run built p's noted graphics pipelines before the title: program_cache_drop_modules may let its graphics
 /// modules go (an un-noted program or variant keeps them for its first draw in play)
 void program_cache_note_built(const Program& p);
