@@ -599,9 +599,11 @@ static void present_trace(int64_t frame, int64_t now, const int64_t phases[4]) {
         flushed = now;
     }
 }
+volatile long long hos_vi_presents;   /* (the pictures presented so far: host/ps5/trace_ps5.c watches it for a stall) */
 void hos_vi_native_presented(const int64_t phases[4]) {
     static long long scan_n;
     scan_dt(++scan_n);
+    __atomic_store_n(&hos_vi_presents, scan_n, __ATOMIC_RELAXED);
     {   /* HOS_FRAME_SLEEP_MS (diagnostic): slower frames, for game speed against frame rate */
         static int ms = -1;
         if (ms < 0) ms = getenv("HOS_FRAME_SLEEP_MS") ? atoi(getenv("HOS_FRAME_SLEEP_MS")) : 0;
