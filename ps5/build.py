@@ -96,6 +96,29 @@ DIRTY_PAGES = ["-DA64_DIRTY_PAGES=(1ull<<24)"]
 MARK_BITMAP = [] if os.environ.get("RX_MARK_BITMAP", "").strip().lower() in ("0", "off", "false", "no") else ["-DA64_MARK_BITMAP"]
 
 
+# (the lift's hot pieces: with a hot list (A64_HOT_FUNCS, A64_HOT_CHUNK=1) the profile's hot functions are together in
+# code_hot.c, with native floating point, and nx2/split_hot.py cuts it into code_hot_*.c that compile side by side. They
+# build at RX_HOT_OPT (O2), as nx2/build.py builds them, so the hot callees inline into their hot callers; the other chunks
+# stay at -O1. Their helpers (a64_hot_fp.inc) are in every lifted object's key: tree_digest takes GEN's .inc. With no hot
+# list there are no such files and nothing changes)
+HOT_OPT = "-" + (os.environ.get("RX_HOT_OPT", "").strip() or "O2")
+
+
+def hot_piece(name):
+    return name.startswith("code_hot") and name.endswith(".c")
+
+
+def lifted_chunks(names):
+    """The lifted chunks to compile: once code_hot.c is split (kept beside its pieces as code_hot.c.whole), the pieces and
+    not the whole file as well"""
+    split = "code_hot.c.whole" in names
+    return sorted(f for f in names if f.startswith("code_") and f.endswith(".c") and not (split and f == "code_hot.c"))
+
+
+def hot_flags(game_fl):
+    return [HOT_OPT if f == "-O1" else f for f in game_fl]
+
+
 def jobs_for(rt64, gen_dir):
     """(source, object, flags, header digest) of everything the title links"""
     out = []
@@ -104,11 +127,13 @@ def jobs_for(rt64, gen_dir):
                         "-fno-strict-aliasing", "-mcx16", "-O1", "-mllvm", "-rotation-max-header-size=0", "-mllvm",
                         "-capture-tracking-max-uses-to-explore=5000", "-DA64_POLLING", "-DA64_WRITE_TRACK"] + DIRTY_PAGES + MARK_BITMAP
     # (no lifted game: --kit's build, which compiles none of it)
-    chunks = sorted(f for f in os.listdir(GEN) if f.startswith("code_") and f.endswith(".c")) if os.path.isdir(GEN) else []
+    chunks = lifted_chunks(os.listdir(GEN)) if os.path.isdir(GEN) else []
     game = [os.path.join(GEN, c) for c in chunks] + \
         [os.path.join(GEN, f) for f in ("a64_table.c", "a64_hooks.c", "a64_suyu.c", "a64_stubs.c", "hos_image.c", "nvn2_exports.c")] + \
         [os.path.join(rt64, "a64_rt.c")]
-    out += [(s, os.path.join(OUT, "obj", "game_" + os.path.basename(s)[:-2] + ".o"), game_fl, game_digest) for s in game]
+    hot_fl = hot_flags(game_fl)
+    out += [(s, os.path.join(OUT, "obj", "game_" + os.path.basename(s)[:-2] + ".o"),
+             hot_fl if hot_piece(os.path.basename(s)) else game_fl, game_digest) for s in game]
 
     # the runtime: host/ as Linux builds it, without SDL's loader (host/ps5/hos_sdl_ps5.c) and the Linux-only files
     host_digest = tree_digest(HOST, rt64, GEN) + tree_digest(os.path.join(VK), ext=("vk_api.h", "dlss_math.h"))
