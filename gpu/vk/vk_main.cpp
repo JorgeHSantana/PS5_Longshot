@@ -49,6 +49,9 @@ static_assert(mkwvk::kQueueGraphics == VK_QUEUE_GRAPHICS_BIT && mkwvk::kQueueCom
 #include "longshot_env.h"
 #endif
 #include "switches.h"   // (the switches' table: what the run has set, said at the start)
+#ifdef __PROSPERO__
+extern "C" int hos_ps5_pro_mode(void);   // (host/ps5/win32_ps5.c: the title has the Pro's memory; auto_profile)
+#endif
 #ifndef _WIN32
 extern char** environ;
 #endif
@@ -1863,6 +1866,9 @@ void auto_profile() {
     hw.vendor = p.vendorID == 0x10de ? ::auto_settings::NVIDIA : p.vendorID == 0x1002 ? ::auto_settings::AMD
               : p.vendorID == 0x8086 ? ::auto_settings::INTEL : ::auto_settings::OTHER;
     hw.integrated = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+#ifdef __PROSPERO__
+    hw.ps5_pro = hos_ps5_pro_mode() != 0;
+#endif
     for (uint32_t i = 0; i < dev.memory.memoryHeapCount; i++)
         if (dev.memory.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
             hw.vram_mb = std::max<uint32_t>(hw.vram_mb, (uint32_t)(test_vram_bytes(dev.memory.memoryHeaps[i].size) >> 20));
