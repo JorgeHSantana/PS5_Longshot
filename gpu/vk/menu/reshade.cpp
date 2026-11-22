@@ -218,6 +218,9 @@ void draw_comparison(ui::Ctx& c, menu_hit::Map& hits) {
 #endif
 
 MENU_MODULE(reshade) {
+#ifdef __PROSPERO__   // (the console's build has no ReShade runtime: gpu/vk/reshade_none_ps5.cpp)
+    return;
+#endif
     menu::tab("graphics")
         .heading("post_processing", "Post-processing", menu::before("detail"))
         .row({.key = "reshade_preset", .label = "ReShade preset",

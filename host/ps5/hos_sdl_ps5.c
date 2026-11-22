@@ -194,6 +194,14 @@ int hos_sdl_audio_alive(void *audio) { return audio != NULL; }
 int hos_sdl_audio_channels(void) { return 2; }
 /* (upstream v3.1.0's DualSense sound, fine haptics and HID writes, and a pad's transport and product: none through
    this layer on the console, each answer the one that means so) */
+/* (the output devices' list: weak references in audio_output_devices.c until upstream v3.1.0, strong since. None to
+   choose on the console: no device listed, and a saved one resolves to none, the default) */
+int hos_sdl_output_count(void) { return 0; }
+int hos_sdl_output_info(int index, char *id, int id_capacity, char *name, int name_capacity) {
+    (void)index, (void)id, (void)id_capacity, (void)name, (void)name_capacity;
+    return 0;
+}
+int hos_sdl_output_resolve(const char *id) { (void)id; return -1; }
 int hos_sdl_output_channels(int index) { (void)index; return 0; }
 int hos_sdl_pad_audio_endpoint(void *pad) { (void)pad; return -1; }
 int hos_sdl_pad_headphones(void *pad) { (void)pad; return -1; }
