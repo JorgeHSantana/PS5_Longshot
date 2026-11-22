@@ -253,7 +253,14 @@ void hos_vi_native_acquire(int active) {
 volatile uint64_t hos_mkw_pacer;
 /* HOS_SCAN_DT=<file prefix> (diagnostic): writes every float in guest memory between ~0.015 and ~0.04, with its
    address, four times 300 presents apart: the game's frame step is either one exact 1/60 or follows the frames */
+#ifdef __PROSPERO__
+volatile long long hos_vi_presents;   /* (the pictures presented so far: host/ps5/trace_ps5.c watches it for a stall) */
+#endif
 static void scan_dt(long long presents) {
+#ifdef __PROSPERO__
+    /* (every present comes through here, first thing in hos_vi_native_presented) */
+    __atomic_store_n(&hos_vi_presents, presents, __ATOMIC_RELAXED);
+#endif
     static long long first; static const char *prefix; static int scans, read_env;
     if (!read_env) read_env = 1, prefix = getenv("HOS_SCAN_DT");
     if (!prefix) return;
@@ -599,11 +606,9 @@ static void present_trace(int64_t frame, int64_t now, const int64_t phases[4]) {
         flushed = now;
     }
 }
-volatile long long hos_vi_presents;   /* (the pictures presented so far: host/ps5/trace_ps5.c watches it for a stall) */
 void hos_vi_native_presented(const int64_t phases[4]) {
     static long long scan_n;
     scan_dt(++scan_n);
-    __atomic_store_n(&hos_vi_presents, scan_n, __ATOMIC_RELAXED);
     {   /* HOS_FRAME_SLEEP_MS (diagnostic): slower frames, for game speed against frame rate */
         static int ms = -1;
         if (ms < 0) ms = getenv("HOS_FRAME_SLEEP_MS") ? atoi(getenv("HOS_FRAME_SLEEP_MS")) : 0;

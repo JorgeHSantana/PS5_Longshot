@@ -1,5 +1,9 @@
 """The PS5 title's trace file (host/ps5/trace_ps5.c, /app0/longshot_trace.txt) and its stall rule (host/ps5/stall_watch.h).
 
+The crash handler is compiled and run here too: a child process installs it as the title does and stores to a bad
+address; its line is in the file, with the address, and the process still dies of the signal (the handler runs once), which
+is what leaves the console's own crash report.
+
 The rule is compiled and run here: nothing before the first picture; a stall said once, after the time asked and not
 before; the pictures' return said once, with how long it lasted; a second stall said again; pictures that keep coming say
 nothing. The rest is read in the sources:
@@ -22,7 +26,6 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-RUN_ALL_ARGS = ["--cc", "{cc}"]
 
 HARNESS = r"""
 #include <stdio.h>
@@ -58,6 +61,57 @@ int main(void) {
 """
 
 
+CRASH = r"""
+#include <fcntl.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+/* (the console's machine context has mc_rip; here the handler reads a word of whatever context it is given) */
+typedef struct { struct { uint64_t mc_rip; } uc_mcontext; } test_ucontext_t;
+#define ucontext_t test_ucontext_t
+#define TRACE_PATH "trace.txt"
+static int64_t trace_t0_ms;
+void hos_ps5_trace(const char *fmt, ...) { (void)fmt; }
+FUNCTIONS
+int main(void) {
+    unlink(TRACE_PATH);
+    const pid_t child = fork();
+    if (child == 0) {
+        struct sigaction sa;
+        memset(&sa, 0, sizeof sa);
+        sa.sa_sigaction = trace_signal;
+        sa.sa_flags = SA_SIGINFO | SA_RESETHAND;   /* (as hos_ps5_trace_start installs it) */
+        sigemptyset(&sa.sa_mask);
+        sigaction(SIGSEGV, &sa, NULL);
+        sigaction(SIGBUS, &sa, NULL);
+        *(volatile int *)(uintptr_t)0x10 = 1;      /* (the crash) */
+        _exit(0);                                  /* (never: the store faults again after the handler) */
+    }
+    int status = 0;
+    waitpid(child, &status, 0);
+    char line[512] = {0};
+    const int fd = open(TRACE_PATH, O_RDONLY);
+    if (fd >= 0) { (void)!read(fd, line, sizeof line - 1); close(fd); }
+    if (!WIFSIGNALED(status)) { printf("FAIL: the process did not die of the signal (status %d): the console would make no crash report\n", status); return 1; }
+    const int sig = WTERMSIG(status);
+    char want[32];
+    snprintf(want, sizeof want, "signal %d ", sig);
+    if (strncmp(line, want, strlen(want))) { printf("FAIL: no line for signal %d in the trace: '%s'\n", sig, line); return 1; }
+    if (!strstr(line, ": address 0x10, the program at 0x") || !strstr(line, "the console's crash report follows\n")) {
+        printf("FAIL: the line does not say the address and where the program was: '%s'\n", line);
+        return 1;
+    }
+    if (strchr(line, '\n') != line + strlen(line) - 1) { printf("FAIL: more than one line for one crash: '%s'\n", line); return 1; }
+    puts("ok crash");
+    return 0;
+}
+"""
+
+
 def block(source, marker):
     start = source.index(marker)
     end = source.index("{", start) + 1
@@ -84,6 +138,20 @@ def main():
         if got.returncode or got.stdout.strip() != "ok":
             failed.append("the stall rule")
     trace = (ROOT / "host" / "ps5" / "trace_ps5.c").read_text(encoding="utf-8")
+    # (the crash handler itself, run off the console: its line is written, and the process still dies of the signal)
+    parts = [block(trace, m) for m in ("static int64_t mono_ms(void) {", "static void trace_put(const char *text, size_t n) {",
+                                       "static char *put_text(char *p, const char *s) {", "static char *put_hex(char *p, uint64_t v) {",
+                                       "static char *put_dec(char *p, uint64_t v) {",
+                                       "static void trace_signal(int sig, siginfo_t *si, void *context) {")]
+    with tempfile.TemporaryDirectory(prefix="ps5-trace-crash-") as tmp:
+        folder = Path(tmp)
+        (folder / "crash.c").write_text(CRASH.replace("FUNCTIONS", "\n".join(parts)), encoding="utf-8")
+        exe = folder / "crash.exe"
+        subprocess.run([args.cc, "-std=gnu11", "-O0", "-w", str(folder / "crash.c"), "-o", str(exe)], check=True, cwd=folder)
+        got = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30, cwd=folder)
+        print(got.stdout.strip())
+        if got.returncode or got.stdout.strip() != "ok crash":
+            failed.append("the crash handler run for real")
     win32 = (ROOT / "host" / "ps5" / "win32_ps5.c").read_text(encoding="utf-8")
     vi = (ROOT / "host" / "nn_vi.c").read_text(encoding="utf-8")
     put = block(trace, "static void trace_put(const char *text, size_t n) {")
@@ -107,7 +175,8 @@ def main():
         ('hos_ps5_trace("fatal: %s' in win32, "a fatal error leaves no line in the trace"),
         ('hos_ps5_trace("exit %d' in block(win32, "void hos_ps5_exit(int code) {"), "an exit asked for leaves no line in the trace"),
         (floor_start.index("hos_ps5_trace_start();") < floor_start.index("if (!floor_bytes()) {"), "with the floor off the trace does not start"),
-        ("__atomic_store_n(&hos_vi_presents, scan_n, __ATOMIC_RELAXED);" in block(vi, "void hos_vi_native_presented(const int64_t phases[4]) {"),
+        ("__atomic_store_n(&hos_vi_presents, presents, __ATOMIC_RELAXED);" in block(vi, "static void scan_dt(long long presents) {")
+         and "scan_dt(++scan_n);" in block(vi, "void hos_vi_native_presented(const int64_t phases[4]) {"),
          "a present is not counted for the stall watch"),
         ("stall_watch_step(&w, __atomic_load_n(&hos_vi_presents, __ATOMIC_RELAXED), mono_ms(), STALL_MS, &lasted)" in trace,
          "the watch does not use the tested rule"),
