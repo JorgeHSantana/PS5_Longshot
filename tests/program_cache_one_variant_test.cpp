@@ -344,6 +344,8 @@ int main(int argc, char** argv) {
         // program keeps the record's place (negative) and the code's offset; completing it reads and unpacks it again and makes
         // the module from the same code a plain read gives
         disk_zstd = true;
+        const bool store_was = store_on;   // (the compressed cache has no store: disk_init opens none with it)
+        store_on = false;
         save(22, 1, 700);
         save(22, 2, 701, 2);
         const std::vector<DiskRecord> recs = disk_records.at(22);
@@ -368,6 +370,7 @@ int main(int argc, char** argv) {
         uint64_t none = 0;
         CHECK(!program_cache_variant(disk_in, 22, bad, &none));
         disk_zstd = false;
+        store_on = store_was;
     }
     std::printf("modules %u, bytes read at the load %zu of %zu\n", load_modules, load_bytes, file_bytes);
     return 0;

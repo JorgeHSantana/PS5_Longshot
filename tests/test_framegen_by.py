@@ -71,7 +71,7 @@ def main():
             subprocess.run([a.cxx, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", "-I", str(vk)] + define +
                            [str(cpp)], check=True)
     framegen = (vk / "vk_framegen.cpp").read_text(encoding="utf-8")
-    menu = (vk / "vk_menu.cpp").read_text(encoding="utf-8")
+    menu = (vk / "vk_menu.cpp").read_text(encoding="utf-8") + (vk / "menu" / "framegen.cpp").read_text(encoding="utf-8")
     replay = (vk / "vk_replay.cpp").read_text(encoding="utf-8")
     host = (ROOT / "host" / "hos_main.c").read_text(encoding="utf-8")
     checks = [
@@ -83,7 +83,7 @@ def main():
         ("release_when_off" not in framegen[framegen.index("bool framegen_on() {"):framegen.index("void framegen_memory_tick() {")]
          and "memory_level_tick" not in framegen[framegen.index("bool framegen_on() {"):framegen.index("void framegen_memory_tick() {")],
          "framegen_on waits for the display thread, which asks it (present_image): the game stops when memory turns it off"),
-        (replay.count("framegen_memory_tick();") == 1 and replay.index("framegen_memory_tick();") < replay.index("const bool fg_after = framegen_on()"),
+        (replay.count("framegen_memory_tick();") == 1 and replay.index("framegen_memory_tick();") < replay.index("const bool fg_after = !preview && framegen_on()"),
          "the memory step is not once a game's present, before framegen_on"),
         ('"Fill to %d fps"' in menu and '"%dx (game at %d fps)"' in menu,
          "the console's Frame generation values do not say what they do to the game's rate"),

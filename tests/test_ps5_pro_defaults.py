@@ -96,7 +96,7 @@ def main():
             if got.returncode:
                 failed.append(name)
     win32 = (ROOT / "host" / "ps5" / "win32_ps5.c").read_text(encoding="utf-8")
-    menu = (ROOT / "gpu" / "vk" / "vk_menu.cpp").read_text(encoding="utf-8")
+    menu = (ROOT / "gpu" / "vk" / "menu" / "preset.cpp").read_text(encoding="utf-8")   # (apply_auto: a module since upstream v3.1.0)
     main_cpp = (ROOT / "gpu" / "vk" / "vk_main.cpp").read_text(encoding="utf-8")
     mode = block(win32, "int hos_ps5_pro_mode(void) {")
     checks = [

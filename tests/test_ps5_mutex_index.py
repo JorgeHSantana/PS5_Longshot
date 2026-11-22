@@ -51,6 +51,8 @@ static void hos_vcore_checkpoint(void) {}
 static Obj pool[64];
 static int npool, lookups;
 /* (the table: one object an address and kind, a new one where the address now holds another kind) */
+static int obj_cache_due;   /* (the larger cache's counts, upstream v3.1.0: never due here) */
+static void obj_cache_flush(void) {}
 static Obj *obj_nockpt(uint64_t key, int kind) {
     lookups++;
     for (int i = 0; i < npool; i++) if (pool[i].key == key && pool[i].kind == kind) return &pool[i];

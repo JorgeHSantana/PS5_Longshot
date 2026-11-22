@@ -11406,6 +11406,7 @@ void precompile_warm(void (*progress)(size_t done, size_t total)) {
     }, [&] { return prepare_stopped() || out_of_room(); }, [&](size_t) {
         if (progress) progress(done.load(), all_n);
         prepare_progress_log("noted pipelines", done.load(), total, t0, log_at);
+        warm_save_tick(save_at);
 #ifdef __PROSPERO__
         // (what this launch got through, into the file every 30 s: a launch the memory floor or a crash ends keeps it too)
         static auto next_write = std::chrono::steady_clock::now() + std::chrono::seconds(30);
@@ -11414,7 +11415,6 @@ void precompile_warm(void (*progress)(size_t done, size_t total)) {
             warmed_flush();
         }
 #endif
-        warm_save_tick(save_at);
     });
 #ifdef __PROSPERO__
     if (done.load() < total) warmed_flush();   // (the rest of what this launch got through)

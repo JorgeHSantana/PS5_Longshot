@@ -1686,6 +1686,7 @@ def patch_file(s, name, protect_hearts=False):
     hud = patch_gameplay_hud_screen(out) if protect_hearts else None
     if hud is not None:
         out = hud
+        hud = None
         counts["gameplay HUD map hook"] += 1
         lines.append("oot_patches: the shared map's scoped gameplay HUD placement in " + name)
     draw = patch_text_draw(out) if protect_hearts else None
@@ -1749,6 +1750,7 @@ def patch_file(s, name, protect_hearts=False):
             if sprint != out:
                 lines.append("oot_patches: Sprint's %s site in %s" % (what.split()[1], name))
             out = sprint
+            sprint = None
     out, n = fixed_scale(out)
     if n:
         counts["fixed path's scale"] += 1
@@ -1923,16 +1925,19 @@ def patch_file(s, name, protect_hearts=False):
     if drive != out:
         lines.append("oot_patches: Link's driven body's target above 60 fps in " + name)
     out = drive
+    drive = None
     jump, found = patch_jump_speed(out)
     counts["jump takeoff"] += found
     if jump != out:
         lines.append("oot_patches: a jump's takeoff speed above 60 fps in " + name)
     out = jump
+    jump = None
     velocity, found = patch_takeoff_velocity(out)
     counts["takeoff velocity"] += found
     if velocity != out:
         lines.append("oot_patches: a jump's takeoff velocity above 60 fps in " + name)
     out = velocity
+    velocity = None
     cue, found = patch_song_cue(out)
     counts["song note flag"] += found
     if cue != out:

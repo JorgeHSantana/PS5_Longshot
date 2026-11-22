@@ -161,6 +161,7 @@ FROZEN = {   # (a key: the value its row saves, as players' files hold them)
     "vibration": "&opts.vibration",
     "volume": "&opts.volume",
     "vram_line": "&opts.fps_dev_show[0]",
+    "when_memory_runs_short": "&opts.memory_first",   # (the console's row, menu/gpu.cpp under __PROSPERO__)
     "vsync": "&opts.vsync",
     "walk_mode": "&opts.walk_mode",
     "walk_speed": "&opts.walk_speed",

@@ -47,11 +47,13 @@ def main():
         src.write_text(FIXTURE, encoding="utf-8")
         subprocess.run([args.cxx, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", "-I", str(ROOT / "gpu" / "vk"), str(src)], check=True)
     menu = (ROOT / "gpu" / "vk" / "vk_menu.cpp").read_text(encoding="utf-8")
+    gpu_rows = (ROOT / "gpu" / "vk" / "menu" / "gpu.cpp").read_text(encoding="utf-8")   # (the section's module, upstream v3.1.0)
     tex = (ROOT / "gpu" / "vk" / "vk_texture.cpp").read_text(encoding="utf-8")
     fg = (ROOT / "gpu" / "vk" / "vk_framegen.cpp").read_text(encoding="utf-8")
     i18n = (ROOT / "gpu" / "vk" / "menu_i18n.h").read_text(encoding="utf-8")
     checks = [
-        ('{TAB_GRAPHICS, "When memory runs short", &opts.memory_first, 0, 1, 1, tx_memory_first,' in menu, "no row for it on the Graphics tab"),
+        ('.key = "when_memory_runs_short"' in gpu_rows and '.value = &opts.memory_first' in gpu_rows
+         and 'tx_memory_first(v)' in gpu_rows, "no row for it on the Graphics tab"),
         ("mem_first::tex_line(opts.memory_first, reserve)" in tex, "the textures' line does not follow the row"),
         ("mem_first::fg_line(opts.memory_first, reserve)" in fg, "frame generation's line does not follow the row"),
         ('{"When memory runs short", "Quando a memória apertar"}' in i18n, "the row has no pt-BR name"),
