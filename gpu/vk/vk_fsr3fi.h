@@ -13,7 +13,7 @@
 //
 // FSR 3.1's interpolation has no phase input of its own (ffx_frameinterpolation.h fixes t at 0.5): AMD's passes make the
 // midpoint and only the midpoint. The passes here are AMD's with t taken from the constant block instead
-// (scripts/fsr3_shaders.py FI_PATCHES), so a set has as many made frames as the multiplier asks, each at its own place
+// (scripts/shaders.py FI_PATCHES), so a set has as many made frames as the multiplier asks, each at its own place
 // between the two game frames (1/3 and 2/3 at 3x; at Auto, each display refresh's), and the same passes keep the HUD where
 // it is (the game draws it into the same picture and has no HUD-less colour). The optical flow and the dilated inputs are
 // once a game frame; the rest once a made frame.
@@ -102,9 +102,10 @@ struct Inputs {
 /// Forgets the sequence, so the next frame is made with the reset flag set: a cut, a load, a resize.
 void reset();
 
-/// (PS5) Its images go back to the console's memory at once (about 450 MiB at 3840x2160 with the HUD's copies): the
-/// Frame generation by row left it, memory is short or frame generation is off. The caller has every queue idle
-/// (vk_framegen.cpp drop_size), so nothing is kept for a later submission. Asked again, generate makes them again
+/// (longshot) Frame generation off or not this one (vk_framegen.cpp framegen_idle): the images let go once the GPU is done with
+/// them, and those of earlier sizes too (free_dead ran only in generate). The next generate makes them again. Every present
+/// while it is idle: nothing to do once they are gone. (PS5: also when the Frame generation by row left it or memory is
+/// short, vk_framegen.cpp release_when_off: about 450 MiB at 3840x2160 with the HUD's copies)
 void release();
 
 } // namespace mkwvk::fsr3fi

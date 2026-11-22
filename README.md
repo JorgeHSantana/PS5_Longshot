@@ -44,12 +44,14 @@ building from source and the rest describe the PC game, not this port.
 
 ---
 
-Longshot is a static recompilation of a supported console game. The game's code is translated to C and compiled into a Windows or Linux program, rebuilding the graphics on Vulkan, with the console's system software reimplemented. All of this happens **on your PC, from your own copy of the game**.
+Longshot is a static recompilation tool. It translates a supported console game's code to C and compiles it into a
+native Windows or Linux program, with the graphics rebuilt on Vulkan and the console's system software reimplemented.
+All of this happens **on your PC, from your own copy of the game**.
 
-Longshot is a continuation of [Hookshot](https://github.com/NotRexed/Hookshot). The top maintainers have moved to this project.
+Longshot is a continuation of [Hookshot](https://github.com/NotRexed/Hookshot). The top maintainers have moved to this
+project.
 
 **[Join us on Discord](https://discord.gg/magicbean)!**
-<br>
 
 > [!IMPORTANT]
 > This repository **does not contain the game, keys or an executable**, and it does not explain how to get them. You

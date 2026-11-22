@@ -181,9 +181,9 @@ static void audio_fill(int16_t *frames, int count, void *user) {
 }
 /* (one output, the console's: no device to choose, and its token is the stream's handle) */
 static int audio_token;
-void *hos_sdl_audio_open(unsigned device, int freq, int channels, int s16, void (*pull)(void *user, uint8_t *out, int len),
-                         void *user) {
-    (void)device;
+void *hos_sdl_audio_open(unsigned device, int freq, int channels, int s16, int frames,
+                         void (*pull)(void *user, uint8_t *out, int len), void *user) {
+    (void)device, (void)frames;   /* (the block's size is the console's audio port's) */
     if (freq != 48000) hos_log("ps5: the game's sound is %d Hz, played as 48000", freq);
     if (channels < 1 || channels > 8) return NULL;
     audio_pull = pull, audio_user = user, audio_channels = channels, audio_s16 = s16;
@@ -192,6 +192,22 @@ void *hos_sdl_audio_open(unsigned device, int freq, int channels, int s16, void 
 void hos_sdl_audio_close(void *audio) { if (audio) audio_stop(); }
 int hos_sdl_audio_alive(void *audio) { return audio != NULL; }
 int hos_sdl_audio_channels(void) { return 2; }
+/* (upstream v3.1.0's DualSense sound, fine haptics and HID writes, and a pad's transport and product: none through
+   this layer on the console, each answer the one that means so) */
+int hos_sdl_output_channels(int index) { (void)index; return 0; }
+int hos_sdl_pad_audio_endpoint(void *pad) { (void)pad; return -1; }
+int hos_sdl_pad_headphones(void *pad) { (void)pad; return -1; }
+uint16_t hos_sdl_pad_product(void *pad) { (void)pad; return 0; }
+int hos_sdl_pad_wireless(void *pad) { (void)pad; return -1; }
+int hos_sdl_pad_rumble_triggers(void *pad, uint16_t left, uint16_t right, uint32_t ms) {
+    (void)pad, (void)left, (void)right, (void)ms;
+    return 0;
+}
+const char *hos_sdl_pad_path(void *pad) { (void)pad; return ""; }
+int hos_sdl_hid_can(void) { return 0; }
+void *hos_sdl_hid_open(const char *path) { (void)path; return NULL; }
+int hos_sdl_hid_write(void *hid, const void *data, int size) { (void)hid, (void)data, (void)size; return -1; }
+void hos_sdl_hid_close(void *hid) { (void)hid; }
 
 /* ---- microphones: none ---- */
 int hos_sdl_mic_list(uint32_t *ids, char (*names)[128], int max) { (void)ids, (void)names, (void)max; return 0; }
