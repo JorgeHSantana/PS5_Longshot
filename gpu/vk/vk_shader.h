@@ -192,8 +192,9 @@ uint32_t drop_idle_modules_s();
 /// false: they were let go (program_modules_dropped), nothing is pinned and nothing is to be built from p
 bool program_modules_pin(const Program& p);
 void program_modules_unpin(const Program& p);
-/// (longshot) One program of program_cache_drop_idle's walk: its graphics modules let go where a build asked for them once,
-/// none reads them now and the last asked idle_s seconds or more before now_s; as program_cache_drop_loaded otherwise
+/// (longshot) One program of program_cache_drop_idle's walk: its graphics modules let go where none reads them now and the
+/// last build that asked for them (or, with none yet, the walk's first sight of the program) was idle_s seconds or more
+/// before now_s; as program_cache_drop_loaded otherwise
 /// (made again by program_cache_complete_graphics). Returns the modules destroyed
 size_t program_cache_drop_idle_one(Program& p, uint32_t now_s, uint32_t idle_s);
 /// (longshot) The walk, from the presenting thread every few seconds of play: every ready program's (shader_mu tried, not

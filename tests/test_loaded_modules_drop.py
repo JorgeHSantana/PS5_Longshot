@@ -16,7 +16,8 @@ already built. Checked here without a GPU or game:
   in the unpacked record, its modules go, and they are remade with the same SPIR-V by unpacking the record again;
 - the switch: on unset, off for 0/off/false/no;
 - in play (RX_VK_DROP_IDLE_MODULES_S, 30 on the console and off elsewhere): a program's modules stay while a pipeline
-  build reads them (program_modules_pin) or asked for them less than the seconds ago, go once idle, and are made again
+  build reads them (program_modules_pin) or asked for them less than the seconds ago (for one no build asked for,
+  since the walk first saw it), go once idle, and are made again
   for a new state; build_graphics pins them, and the walk never waits for shader_mu.
 
 python -I -B tests/test_loaded_modules_drop.py [--cxx clang++]

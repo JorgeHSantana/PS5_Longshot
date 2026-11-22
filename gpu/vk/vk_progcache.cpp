@@ -1076,11 +1076,16 @@ inline size_t drop_locked(Program& p) {
 /// program_cache_drop_idle_one's rule (light_mu and mu held)
 inline size_t idle_locked(Program& p, uint32_t now_s, uint32_t idle_s) {
     if (p.compute || p.failed || p.fallback || p.stages.empty()) return 0;
-    // (never asked for by a build: its first pipeline is still to come, kept. Pinned: a build reads them now)
-    const auto it = uses.find(&p);
-    if (it == uses.end() || it->second.key != p.key || it->second.variant != p.variant) return 0;
-    const Use& u = it->second;
-    if (!u.asked_s || u.pins > 0) return 0;
+    // (a program no build asked for yet: its seconds start at the walk's first sight of it. Most programs the game draws
+    // with find their pipelines built already, by the preparation, and no build ever asks for their modules: kept until
+    // one did, they stayed for the session, 228 MiB of the title's heap in 43 minutes on a PS5 Pro, 2026-11-21. One
+    // whose first pipeline is still to come has them made again from the file, as any other)
+    Use& u = use_of(p);
+    if (!u.asked_s) {
+        u.asked_s = now_s;
+        return 0;
+    }
+    if (u.pins > 0) return 0;   // (a build reads them now)
     if (now_s < u.asked_s || now_s - u.asked_s < idle_s) return 0;
     return drop_locked(p);
 }

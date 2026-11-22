@@ -357,8 +357,13 @@ void test_drop_idle(const std::string& dir) {
     Program& g = *made[0];
     CHECK(drop_idle_modules_s() == 30);   // (main sets it: off by default off the console)
     const uint32_t now = module_remake::now_s();
-    // no build asked for them yet (its first pipeline is still to come): kept, however long
-    CHECK(program_cache_drop_idle_one(g, now + 1000, 30) == 0 && active_modules == before + 2);
+    // no build asked for them yet: its seconds start at the walk's first sight of it. Kept then and within them, let go
+    // once they are over, and made again when its first pipeline does come
+    CHECK(program_cache_drop_idle_one(g, now, 30) == 0 && active_modules == before + 2);
+    CHECK(program_cache_drop_idle_one(g, now + 29, 30) == 0 && active_modules == before + 2);
+    CHECK(program_cache_drop_idle_one(g, now + 30, 30) == 2 && active_modules == before && program_modules_dropped(g));
+    CHECK(!program_modules_pin(g));
+    CHECK(program_cache_complete_graphics(g) && active_modules == before + 2 && !program_modules_dropped(g));
     // a build reads them: kept, however long
     CHECK(program_modules_pin(g));
     CHECK(program_cache_drop_idle_one(g, now + 1000, 30) == 0 && active_modules == before + 2);
@@ -396,11 +401,9 @@ void test_drop_idle(const std::string& dir) {
     CHECK(program_modules_pin(g));
     const uint64_t key = g.key;
     g.key = 0x4002;
-    CHECK(program_cache_drop_idle_one(g, now + 1000, 30) == 0 && active_modules == before + 2);
-    CHECK(program_modules_pin(g));
-    program_modules_unpin(g);
-    CHECK(program_cache_drop_idle_one(g, now + 10, 30) == 0 && active_modules == before + 2);
-    CHECK(program_cache_drop_idle_one(g, now + 100, 30) == 2 && active_modules == before);
+    CHECK(program_cache_drop_idle_one(g, now + 1000, 30) == 0 && active_modules == before + 2);   // (first seen: kept)
+    CHECK(program_cache_drop_idle_one(g, now + 1029, 30) == 0 && active_modules == before + 2);
+    CHECK(program_cache_drop_idle_one(g, now + 1030, 30) == 2 && active_modules == before);       // (no pin of the old one's)
     g.key = key;
     std::fclose(disk_in);
     disk_in = nullptr;
