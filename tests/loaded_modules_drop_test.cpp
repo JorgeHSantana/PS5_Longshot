@@ -353,6 +353,13 @@ void test_drop_idle(const std::string& dir) {
     for (size_t i = 0; i < vs_spv.size(); i++) vs_spv[i] = 0x30000000u + (uint32_t)i * 5;
     for (size_t i = 0; i < fs_spv.size(); i++) fs_spv[i] = 0x40000000u + (uint32_t)i * 11;
     program_cache_save(gfx, {vs_spv, fs_spv});
+    Program fb;   // (a mesh fallback program: compute + vertex + fragment)
+    fb.key = 0x4003, fb.fallback = true;
+    fb.stages.resize(3);
+    fb.stages[0].nvn_stage = 0, fb.stages[0].vk_stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    fb.stages[1].nvn_stage = 0, fb.stages[1].vk_stage = VK_SHADER_STAGE_VERTEX_BIT;
+    fb.stages[2].nvn_stage = 1, fb.stages[2].vk_stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    program_cache_save(fb, {fs_spv, vs_spv, fs_spv});
     std::fclose(disk_out);
     disk_out = nullptr;
     disk_path = path;
@@ -398,10 +405,28 @@ void test_drop_idle(const std::string& dir) {
     g.stages[0].code_words = 0;
     CHECK(program_cache_drop_idle_one(g, now + 100, 30) == 0 && active_modules == before + 2);
     g.stages[0].code_words = words;
-    // a fallback program and a compute one are not the walk's
-    g.fallback = true;
-    CHECK(program_cache_drop_idle_one(g, now + 100, 30) == 0);
-    g.fallback = false, g.compute = true;
+    // a fallback program's vertex and fragment modules go as any other's and are made again from the file; its dispatch
+    // stage's stays until its compute pipelines are made (no file read makes it again), and goes with them after
+    {
+        std::vector<std::unique_ptr<Program>> made_f;
+        program_cache_read(disk_in, &disk_mu, 0x4003, disk_records[0x4003], made_f);
+        CHECK(made_f.size() == 1);
+        Program& f = *made_f[0];
+        const size_t at = active_modules;
+        CHECK(f.fallback && f.stages.size() == 3 && f.stages[0].module && f.stages[1].module && f.stages[2].module);
+        CHECK(program_cache_drop_idle_one(f, now, 30) == 0 && active_modules == at);
+        CHECK(program_cache_drop_idle_one(f, now + 100, 30) == 2 && active_modules == at - 2);
+        CHECK(f.stages[0].module && !f.stages[1].module && !f.stages[2].module && program_modules_dropped(f));
+        CHECK(program_cache_complete_graphics(f) && active_modules == at && !program_modules_dropped(f));
+        f.compute_state.store(2);
+        CHECK(program_cache_drop_idle_one(f, now + 200, 30) == 3 && active_modules == at - 3 && !f.stages[0].module);
+        CHECK(program_cache_complete_graphics(f) && active_modules == at - 1 && !f.stages[0].module && f.stages[1].module);
+        for (Stage& st : f.stages)
+            if (st.module) vkDestroyShaderModule(0, st.module, nullptr), st.module = VK_NULL_HANDLE;
+        CHECK(active_modules == at - 3);
+    }
+    // a compute program is not the walk's
+    g.compute = true;
     CHECK(program_cache_drop_idle_one(g, now + 100, 30) == 0 && active_modules == before + 2);
     g.compute = false;
     // another program at this one's address (the same memory, another key): it has neither the pin nor the time of the

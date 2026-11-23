@@ -1199,27 +1199,39 @@ inline uint32_t now_s() {
 }
 /// p's graphics modules let go, where every one can be made again from the file and no other program of its key and
 /// variant was let go (mu held): how many
+/// (a fallback program's dispatches: not stages of its graphics pipeline, and not made again by program_cache_complete_graphics)
+inline bool fallback_dispatch(const Program& p, const Stage& st) {
+    return p.fallback && (st.vk_stage & (VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_TASK_BIT_EXT | VK_SHADER_STAGE_MESH_BIT_EXT));
+}
 inline size_t drop_locked(Program& p) {
     for (const Stage& st : p.stages)
-        if (st.module && (!st.code_words || !st.record_size || !st.code_at)) return 0;   // (not remade from the file: kept)
+        if (st.module && !fallback_dispatch(p, st) && (!st.code_words || !st.record_size || !st.code_at)) return 0;   // (not remade from the file: kept)
     const KeyVariant kv{p.key, p.variant};
     if (const auto it = dropped.find(kv); it != dropped.end() && it->second.program != &p)
         return 0;   // (one program let go by key and variant: another of the same ones keeps its modules)
     // (before the first module goes: a pipeline build asks the table from here on)
     any.store(true, std::memory_order_release);
-    size_t n = 0;
+    // (a fallback program's dispatch stages go only once their compute pipelines are made, or refused for good: nothing
+    // reads their modules after that, as program_cache_drop_modules has it. Until then they stay: no file read makes them)
+    const bool dispatches_done = p.fallback && p.compute_state.load(std::memory_order_acquire) == 2;
+    size_t n = 0, graphics = 0;
     for (Stage& st : p.stages) {
         if (!st.module) continue;
+        const bool dispatch = fallback_dispatch(p, st);
+        if (dispatch && !dispatches_done) continue;
         vkDestroyShaderModule(dev.device, st.module, nullptr);
         st.module = VK_NULL_HANDLE;
-        n++;
+        n++, graphics += !dispatch;
     }
-    if (n) dropped[kv] = Dropped{&p, false};
+    if (graphics) dropped[kv] = Dropped{&p, false};
     return n;
 }
 /// program_cache_drop_idle_one's rule (light_mu and mu held)
 inline size_t idle_locked(Program& p, uint32_t now_s, uint32_t idle_s) {
-    if (p.compute || p.failed || p.fallback || p.stages.empty()) return 0;
+    // (a fallback program as any other: on a GPU with no mesh shaders, the console's, every mesh program of the game is one,
+    // and left out they were most of the modules alive: 581 of the programs read and not asked for yet after 150 s in Hyrule
+    // Field, PS5 Pro, 2026-11-22. Its vertex and fragment modules are made again from the file like the others')
+    if (p.compute || p.failed || p.stages.empty()) return 0;
     // (a program no build asked for yet: its seconds start at the walk's first sight of it. Most programs the game draws
     // with find their pipelines built already, by the preparation, and no build ever asks for their modules: kept until
     // one did, they stayed for the session, 228 MiB of the title's heap in 43 minutes on a PS5 Pro, 2026-11-21. One
