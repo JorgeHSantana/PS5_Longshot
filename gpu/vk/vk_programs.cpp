@@ -485,7 +485,7 @@ void programs_frames_note() {
          load_default::kNotInCacheMost, wrote ? " (longshot_load_start.txt)" : "; the marker did not write");
 }
 
-std::atomic<int64_t> waiting_dropped{0}, waiting_alive{0};
+std::atomic<int64_t> waiting_dropped{0}, waiting_alive{0}, waiting_alive_compute{0};
 /// (longshot) The programs the loads read and no pick asked for yet are in their jobs, not in the programs' lists, and
 /// program_cache_drop_idle never saw them: their modules stayed for the session (55 MiB more of the title's heap from the 30th
 /// to the 69th minute on a PS5 Pro, 2026-11-22). The same rule here, for the jobs done and not published. A job a worker or
@@ -504,18 +504,28 @@ size_t programs_load_drop_idle() {
     constexpr size_t kMost = 256;
     const uint32_t now = (uint32_t)std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count() + 1;
     size_t n = 0;
-    int64_t alive = 0;
+    int64_t alive = 0, alive_compute = 0;
     for (const auto& job : jobs) {
         std::unique_lock lk(job->mu, std::try_to_lock);
         if (!lk.owns_lock() || job->published) continue;
         for (auto& kp : job->made) {
             if (!kp.second) continue;
-            if (n < kMost) n += program_cache_drop_idle_one(*kp.second, now, idle_s);
-            for (const Stage& st : kp.second->stages) alive += st.module != VK_NULL_HANDLE;
+            Program& p = *kp.second;
+            if (n < kMost) n += program_cache_drop_idle_one(p, now, idle_s);
+            // (a compute program whose pipeline the load made: no dispatch reads its module, as program_cache_drop_modules
+            // has it for the programs in the lists)
+            if (n < kMost && p.compute && !p.failed && p.compute_pipeline != VK_NULL_HANDLE &&
+                p.compute_state.load(std::memory_order_acquire) == 2 && !p.stages.empty() && p.stages[0].module) {
+                vkDestroyShaderModule(dev.device, p.stages[0].module, nullptr);
+                p.stages[0].module = VK_NULL_HANDLE;
+                n++;
+            }
+            for (const Stage& st : p.stages) (p.compute ? alive_compute : alive) += st.module != VK_NULL_HANDLE;
         }
     }
     waiting_dropped.fetch_add((int64_t)n, std::memory_order_relaxed);
     waiting_alive.store(alive, std::memory_order_relaxed);
+    waiting_alive_compute.store(alive_compute, std::memory_order_relaxed);
     return n;
 }
 
@@ -814,8 +824,10 @@ void programs_census_log(const char* when) {
         int64_t graphics = 0, compute = 0;
         program_cache_modules_alive(&graphics, &compute);
         logf("vk: programs in play (%s): shader modules alive: %lld of graphics programs and %lld of compute programs in the "
-             "programs' lists, %lld of programs read and not asked for yet (%lld of those let go after the same seconds)",
-             when, (long long)graphics, (long long)compute, (long long)waiting_alive.load(), (long long)waiting_dropped.load());
+             "programs' lists, %lld of graphics and %lld of compute programs read and not asked for yet (%lld of those let go: "
+             "after the same seconds, or a compute program's once its pipeline was made)",
+             when, (long long)graphics, (long long)compute, (long long)waiting_alive.load(), (long long)waiting_alive_compute.load(),
+             (long long)waiting_dropped.load());
     }
     if (ids_on.load(std::memory_order_acquire))
         logf("vk: module identifiers (%s): %zu known, %lld learned in this run; %lld compute pipelines made by them at a create "

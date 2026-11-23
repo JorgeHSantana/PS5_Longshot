@@ -91,10 +91,12 @@ def check_idle_walk():
             (waiting, "std::unique_lock lk(job->mu, std::try_to_lock);", "the jobs' walk waits for a job a worker or a pick holds"),
             (waiting, "if (!lk.owns_lock() || job->published) continue;", "the jobs' walk reads a job's programs after they went to the lists"),
             (waiting, "state.load(std::memory_order_acquire) == 2", "the jobs' walk takes a job still being read"),
-            (waiting, "if (n < kMost) n += program_cache_drop_idle_one(*kp.second, now, idle_s);", "the jobs' walk has another rule, or no bound"),
+            (waiting, "if (n < kMost) n += program_cache_drop_idle_one(p, now, idle_s);", "the jobs' walk has another rule, or no bound"),
+            (waiting, "p.compute_pipeline != VK_NULL_HANDLE &&", "a compute program's module goes before its pipeline is made"),
+            (waiting, "p.compute_state.load(std::memory_order_acquire) == 2", "a compute program's module goes while its pipeline is being made"),
             (waiting, "if (!idle_s ||", "the jobs' walk runs with the switch off"),
             (replay, "programs_load_drop_idle();", "nothing runs the jobs' walk in play"),
-            (programs, "of programs read and not asked for yet", "the census does not say how many modules wait in the jobs")):
+            (programs, "of compute programs read and not asked for yet", "the census does not say how many modules wait in the jobs")):
         if needle not in text:
             raise SystemExit("FAIL: " + why + " (looked for: " + needle + ")")
     # (Program's size is in the translator's stamp, translator_stamp: a field more there empties every player's program cache)
