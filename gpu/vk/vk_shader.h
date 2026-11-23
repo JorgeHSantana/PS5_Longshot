@@ -207,6 +207,9 @@ size_t program_cache_drop_idle_one(Program& p, uint32_t now_s, uint32_t idle_s);
 /// with them (program_pick) held 202 MiB of the title's heap, 4 MiB more a minute. Returns the modules destroyed
 size_t program_cache_drop_idle();
 int64_t program_cache_idle_dropped();
+/// (longshot) The stages whose lowered words were let go after a pick found their program made (RX_VK_SLIM_CODES), the
+/// words, the programs read again for a new translation, and those whose stages were no longer the same
+void shader_codes_census(int64_t* slimmed, int64_t* words, int64_t* reread, int64_t* changed);
 /// (longshot) The shader modules alive in the programs' lists, as program_cache_drop_idle last counted them
 void program_cache_modules_alive(int64_t* graphics, int64_t* compute);
 /// (longshot) Every kept graphics and mesh program's key, in the file's order, no record read; *loaded: the variants in memory already

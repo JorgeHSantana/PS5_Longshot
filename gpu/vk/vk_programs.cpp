@@ -829,6 +829,14 @@ void programs_census_log(const char* when) {
              when, (long long)graphics, (long long)compute, (long long)waiting_alive.load(), (long long)waiting_alive_compute.load(),
              (long long)waiting_dropped.load());
     }
+    {
+        int64_t slimmed = 0, words = 0, reread = 0, changed = 0;
+        shader_codes_census(&slimmed, &words, &reread, &changed);
+        if (slimmed)
+            logf("vk: programs in play (%s): the lowered words of %lld stages let go once a pick found their program made "
+                 "(%.1f MB); %lld programs' stages read again for a new translation, %lld no longer the same "
+                 "(RX_VK_SLIM_CODES=0 keeps them)", when, (long long)slimmed, words * 8 / 1048576.0, (long long)reread, (long long)changed);
+    }
     if (ids_on.load(std::memory_order_acquire))
         logf("vk: module identifiers (%s): %zu known, %lld learned in this run; %lld compute pipelines made by them at a create "
              "call, %lld asked that way were in no cache (their code read, as before)",
