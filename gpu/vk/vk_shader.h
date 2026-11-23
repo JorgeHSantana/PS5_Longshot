@@ -207,6 +207,8 @@ size_t program_cache_drop_idle_one(Program& p, uint32_t now_s, uint32_t idle_s);
 /// with them (program_pick) held 202 MiB of the title's heap, 4 MiB more a minute. Returns the modules destroyed
 size_t program_cache_drop_idle();
 int64_t program_cache_idle_dropped();
+/// (longshot) The shader modules alive in the programs' lists, as program_cache_drop_idle last counted them
+void program_cache_modules_alive(int64_t* graphics, int64_t* compute);
 /// (longshot) Every kept graphics and mesh program's key, in the file's order, no record read; *loaded: the variants in memory already
 std::vector<uint64_t> program_cache_keys(std::vector<Program*>* loaded);
 const Program* program_find(uint64_t key, uint64_t variant);

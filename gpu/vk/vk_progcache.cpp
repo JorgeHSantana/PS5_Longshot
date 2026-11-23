@@ -1193,6 +1193,7 @@ inline Use& use_of(const Program& p) {
     return u;
 }
 std::atomic<int64_t> idle_dropped{0};   // (modules program_cache_drop_idle let go)
+std::atomic<int64_t> alive_graphics{0}, alive_compute{0};   // (modules of the programs' lists, as the walk last counted)
 inline uint32_t now_s() {
     return (uint32_t)std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count() + 1;
 }
@@ -1416,7 +1417,25 @@ size_t program_cache_drop_idle() {
         if (n >= kMost) break;
     }
     module_remake::idle_dropped.fetch_add((int64_t)n, std::memory_order_relaxed);
+    // (the census: the modules alive after the walk, a walk in eight; a walk cut short at kMost counts at a later one)
+    static uint32_t walks = 0;
+    if (n < kMost && walks++ % 8 == 0) {
+        int64_t graphics = 0, compute = 0;
+        for (auto& kv : programs)
+            for (auto& p : kv.second) {
+                if (!p) continue;
+                for (const Stage& st : p->stages)
+                    if (st.module) (p->compute ? compute : graphics)++;
+            }
+        module_remake::alive_graphics.store(graphics, std::memory_order_relaxed);
+        module_remake::alive_compute.store(compute, std::memory_order_relaxed);
+    }
     return n;
+}
+
+void program_cache_modules_alive(int64_t* graphics, int64_t* compute) {
+    *graphics = module_remake::alive_graphics.load(std::memory_order_relaxed);
+    *compute = module_remake::alive_compute.load(std::memory_order_relaxed);
 }
 
 int64_t program_cache_idle_dropped() { return module_remake::idle_dropped.load(std::memory_order_relaxed); }

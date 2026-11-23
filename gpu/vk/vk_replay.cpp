@@ -4735,6 +4735,7 @@ void log_frame_stats() {
     if (presents % 600 == 0) programs_census_log("play");
     // (longshot) the modules of programs no pipeline build asked for in RX_VK_DROP_IDLE_MODULES_S seconds are let go
     if (presents % 120 == 60) program_cache_drop_idle();
+    if (presents % 120 == 90) programs_load_drop_idle();
     if (++fps_n == 120) {
         const auto now = std::chrono::steady_clock::now();
         const double secs = std::chrono::duration<double>(now - fps_t).count();

@@ -83,6 +83,20 @@ def check_idle_walk():
             (replay, "program_cache_drop_idle();", "nothing runs the walk in play")):
         if needle not in text:
             raise SystemExit("FAIL: " + why + " (looked for: " + needle + ")")
+    # (the programs a load read and no pick asked for yet are in their jobs, out of the walk's reach: their own walk)
+    programs = (ROOT / "gpu/vk/vk_programs.cpp").read_text(encoding="utf-8")
+    waiting = block(programs, "size_t programs_load_drop_idle() {")
+    for text, needle, why in (
+            (waiting, "std::unique_lock lk(jobs_mu, std::try_to_lock);", "the jobs' walk waits for jobs_mu on the presenting thread"),
+            (waiting, "std::unique_lock lk(job->mu, std::try_to_lock);", "the jobs' walk waits for a job a worker or a pick holds"),
+            (waiting, "if (!lk.owns_lock() || job->published) continue;", "the jobs' walk reads a job's programs after they went to the lists"),
+            (waiting, "state.load(std::memory_order_acquire) == 2", "the jobs' walk takes a job still being read"),
+            (waiting, "if (n < kMost) n += program_cache_drop_idle_one(*kp.second, now, idle_s);", "the jobs' walk has another rule, or no bound"),
+            (waiting, "if (!idle_s ||", "the jobs' walk runs with the switch off"),
+            (replay, "programs_load_drop_idle();", "nothing runs the jobs' walk in play"),
+            (programs, "of programs read and not asked for yet", "the census does not say how many modules wait in the jobs")):
+        if needle not in text:
+            raise SystemExit("FAIL: " + why + " (looked for: " + needle + ")")
     # (Program's size is in the translator's stamp, translator_stamp: a field more there empties every player's program cache)
     header = (ROOT / "gpu/vk/vk_shader.h").read_text(encoding="utf-8")
     program = block(header, "struct Program {")
