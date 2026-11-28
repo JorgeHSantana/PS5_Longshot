@@ -92,7 +92,7 @@ int main() {
     q = step(q, 8, W(35));
     q = step(q, 8, W(35));
     for (int i = 0; i < kJudge + 1; i++) q = step(q, 8, W(30, 2600));   // (one held out, then kJudge of another scene)
-    CHECK("never the same scene again: the step is kept, unjudged, with nothing remembered", q.rung == 1 && q.before == 0 && !q.blocked && q.gain[1] == 0);
+    CHECK("never the same scene again: the step is given back, with nothing remembered", q.rung == 0 && q.before == 0 && q.blocked == kJudge && q.gain[1] == 0);
     Gov m;
     m.rung = 3;
     for (int i = 0; i < 40; i++) m = step(m, 8, W(58, 900, false));

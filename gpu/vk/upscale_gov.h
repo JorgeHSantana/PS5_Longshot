@@ -101,7 +101,7 @@ struct In {
 /// on the frame's path long before it fills it. 2026-11-28.)
 /// Down: under the low line two windows in a row. The step is judged by the first window after it with the draws within
 /// 15 % of those before (the same scene: in Castle Town a turn of the camera is 700 draws or 2,600, 48 fps or 28, whatever
-/// the upscaler; unjudged after kJudge windows, it is kept). Less than `need` faster: a smaller 3D under the same engine goes
+/// the upscaler; unjudged after kJudge windows, it is given back). Less than `need` faster: a smaller 3D under the same engine goes
 /// on to the next engine's first rung, judged against the same frame rate (FSR 4's cost does not follow the 3D's size: Quality
 /// to Performance bought nothing where FSR 3.1 bought 6 fps); else the rung is given back and no step down is tried for
 /// kBlocked windows (the CPU holds the frame rate).
@@ -123,7 +123,10 @@ inline Gov step(Gov g, int rungs, const In& in) {
         const float d = g.before_draws > 0 ? in.draws / g.before_draws : 1.0f;
         if (d > 1 + kSameScene || d < 1 - kSameScene) {
             if (++g.judging < kJudge) return g;
-            g.before = 0, g.back = -1, g.judging = 0;   // (never the same scene again: kept, not judged)
+            // (never the same scene again: a step nothing shows the worth of is given back, and the next waits a little)
+            g.rung = g.back >= 0 ? g.back : g.rung > 0 ? g.rung - 1 : 0;
+            g.before = 0, g.back = -1, g.judging = 0, g.low = g.high = 0, g.hold = kHold, g.blocked = kJudge;
+            return g;
         } else {
             const float ratio = in.fps / g.before;
             g.judging = 0;
