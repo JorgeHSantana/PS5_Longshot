@@ -4881,12 +4881,13 @@ void menu_upscale_gov_tick(double gpu_ms, double draws, double fps) {
     if (cycle > 0) {
         if (windows % cycle == 0) g.rung = (g.rung + 1) % n;
     } else {
-        // (the lines: 40 and 50 fps, RX_VK_UPSCALE_GOV_FPS=<low> another pair a quarter apart; under a cap, 85 % and 97 % of it)
+        // (the line: 40 fps, RX_VK_UPSCALE_GOV_FPS=<n> another; under a cap, upscale_gov.h step)
         const double target = fps_target_ms();
-        const float cap = target > 0 ? (float)(1000.0 / target) : 0.0f;
-        float low = low_fps, high = low_fps * 1.25f;
-        if (cap > 0 && high > cap * 0.97f) high = cap * 0.97f, low = std::min(low, cap * 0.85f);
-        g = ug::step(g, n, (float)fps, low, high, room >= room_line, ug::next_engine(l, n, g.rung));
+        ug::In in;
+        in.fps = (float)fps, in.draws = (float)draws, in.low_fps = low_fps, in.cap_fps = target > 0 ? (float)(1000.0 / target) : 0.0f;
+        in.room_ok = room >= room_line, in.skip_to = ug::next_engine(l, n, g.rung);
+        in.need = l[g.rung].up == ur::OFF ? ug::kGainStretch : ug::kGain;
+        g = ug::step(g, n, in);
     }
     if (g.rung >= n) g.rung = n - 1;
     if (at == g.rung) return;

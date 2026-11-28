@@ -76,29 +76,42 @@ struct Gov {
     int wait = 4;              // (windows over the high line a step up takes: doubled when the last one did not hold)
     int since_up = 1000;       // (windows since the last step up)
     float before = 0;          // (the frame rate before the last step down, while that step is still to be judged; else 0)
+    float before_draws = 0;    // (and the draws a frame then: the verdict waits for a window of the same scene)
+    int judging = 0;           // (windows the verdict has waited for one)
     int back = -1;             // (the rung to give back to when the engine tried after a smaller 3D buys nothing either)
     int blocked = 0;           // (windows with no step down: the last one bought nothing, the CPU holds the frame rate)
+    float gain[kMaxRungs] = {};   // (what the step down to each rung bought, as measured: 1.13 is 13 % faster; 0 not known)
 };
-constexpr int kDown = 2, kUp = 4, kUpMax = 32, kHold = 1, kHeld = 24, kBlocked = 40;
-constexpr float kGain = 1.03f;
+constexpr int kDown = 2, kUp = 4, kUpMax = 32, kHold = 1, kHeld = 24, kBlocked = 40, kJudge = 6;
+constexpr float kGain = 1.03f, kGainStretch = 1.10f, kSameScene = 0.15f, kGainGuess = 1.25f, kUpMargin = 1.05f;
+
+/// One window's measures. fps: the frame rate; draws: the draws a frame (the scene's weight on the CPU); low_fps: the line
+/// (menu_upscale_gov_tick: 40, under the cap when there is one); cap_fps: the cap, 0 none; room_ok: memory is not short (no
+/// step up otherwise: a larger 3D and FSR 4 take some); skip_to: next_engine() of the rung now; need: the gain the rung now
+/// had to buy (kGainStretch for the plain stretch, whose picture is the roughest: not for 3 %; else kGain)
+struct In {
+    float fps = 0, draws = 0, low_fps = 40, cap_fps = 0;
+    bool room_ok = true;
+    int skip_to = -1;
+    float need = kGain;
+};
 
 /// One window, by the frame rate itself. (The GPU's share of the frame was the first rule and never moved: on a base PS5 at
 /// 1080p it read 57 % with FSR 4 at Quality, where FSR 3.1 ran 6 fps faster and the plain stretch 8 to 10: the GPU's time is
 /// on the frame's path long before it fills it. 2026-11-28.)
-/// fps: the window's. low_fps, high_fps: the lines (menu_upscale_gov_tick: 40 and 50, under the cap when there is one).
-/// room_ok: memory is not short (no step up otherwise: a larger 3D and FSR 4 take some).
-/// Down: under the low line two windows in a row. The first window measured after it judges the step: less than 3 % faster
-/// and the CPU holds the frame rate, so the rung is given back and no step down is tried for kBlocked windows.
-/// Up: over the high line four windows in a row; a step up that came down again within kHeld windows doubles that wait (to
-/// kUpMax), one that held puts it back
-/// skip_to: where the next engine's rungs begin when the rung now is a smaller 3D under the same engine as the one before
-/// (next_engine), else -1. A smaller 3D that bought nothing is not yet the CPU's doing: FSR 4's cost does not follow the 3D's
-/// size (a base PS5, 2026-11-28: Quality to Performance bought nothing where FSR 3.1 bought 6 fps), so the next engine is
-/// tried from the same frame rate before the step is given back
-inline Gov step(Gov g, int rungs, float fps, float low_fps, float high_fps, bool room_ok, int skip_to = -1) {
+/// Down: under the low line two windows in a row. The step is judged by the first window after it with the draws within
+/// 15 % of those before (the same scene: in Castle Town a turn of the camera is 700 draws or 2,600, 48 fps or 28, whatever
+/// the upscaler; unjudged after kJudge windows, it is kept). Less than `need` faster: a smaller 3D under the same engine goes
+/// on to the next engine's first rung, judged against the same frame rate (FSR 4's cost does not follow the 3D's size: Quality
+/// to Performance bought nothing where FSR 3.1 bought 6 fps); else the rung is given back and no step down is tried for
+/// kBlocked windows (the CPU holds the frame rate).
+/// Up: over the low line by what the step down to this rung bought (kGainGuess when not measured) and 5 % more, so the rung
+/// above would still be over the line, four windows in a row; a step up that came down again within kHeld windows doubles
+/// that wait (to kUpMax), one that held puts it back
+inline Gov step(Gov g, int rungs, const In& in) {
     if (g.rung >= rungs) g.rung = rungs - 1;
     if (g.rung < 0) g.rung = 0;
-    if (rungs < 2 || !(fps > 0)) return g;
+    if (rungs < 2 || !(in.fps > 0)) return g;
     if (g.since_up < 1000) g.since_up++;
     if (g.since_up == kHeld) g.wait = kUp;
     if (g.blocked > 0) g.blocked--;
@@ -107,27 +120,38 @@ inline Gov step(Gov g, int rungs, float fps, float low_fps, float high_fps, bool
         return g;
     }
     if (g.before > 0) {   // (the step down's verdict)
-        const bool gained = fps >= g.before * kGain;
-        if (!gained && g.rung > 0 && g.back < 0 && skip_to > g.rung && skip_to < rungs) {
-            g.back = g.rung - 1, g.rung = skip_to, g.low = g.high = 0, g.hold = kHold;   // (g.before: still the one to beat)
-            return g;
+        const float d = g.before_draws > 0 ? in.draws / g.before_draws : 1.0f;
+        if (d > 1 + kSameScene || d < 1 - kSameScene) {
+            if (++g.judging < kJudge) return g;
+            g.before = 0, g.back = -1, g.judging = 0;   // (never the same scene again: kept, not judged)
+        } else {
+            const float ratio = in.fps / g.before;
+            g.judging = 0;
+            if (ratio < in.need && g.rung > 0 && g.back < 0 && in.skip_to > g.rung && in.skip_to < rungs) {
+                g.back = g.rung - 1, g.rung = in.skip_to, g.low = g.high = 0, g.hold = kHold;   // (g.before: still the one to beat)
+                return g;
+            }
+            g.before = 0;
+            if (ratio < in.need && g.rung > 0) {
+                g.rung = g.back >= 0 ? g.back : g.rung - 1;
+                g.back = -1, g.low = g.high = 0, g.hold = kHold, g.blocked = kBlocked;
+                return g;
+            }
+            g.back = -1;
+            if (g.rung < kMaxRungs) g.gain[g.rung] = ratio > 1.5f ? 1.5f : ratio;
         }
-        g.before = 0;
-        if (!gained && g.rung > 0) {
-            g.rung = g.back >= 0 ? g.back : g.rung - 1;
-            g.back = -1, g.low = g.high = 0, g.hold = kHold, g.blocked = kBlocked;
-            return g;
-        }
-        g.back = -1;
     }
-    if (fps < low_fps) {
+    const float bought = g.rung < kMaxRungs && g.gain[g.rung] > 0 ? g.gain[g.rung] : kGainGuess;
+    float high = in.low_fps * bought * kUpMargin, low = in.low_fps;
+    if (in.cap_fps > 0 && high > in.cap_fps * 0.97f) high = in.cap_fps * 0.97f, low = low < in.cap_fps * 0.85f ? low : in.cap_fps * 0.85f;
+    if (in.fps < low) {
         g.high = 0;
         if (++g.low >= kDown && g.rung < rungs - 1 && !g.blocked) {
-            g.rung++, g.low = 0, g.hold = kHold, g.before = fps;
+            g.rung++, g.low = 0, g.hold = kHold, g.before = in.fps, g.before_draws = in.draws, g.judging = 0;
             if (g.since_up < kHeld) g.wait = g.wait * 2 > kUpMax ? kUpMax : g.wait * 2;
             g.since_up = 1000;
         }
-    } else if (fps > high_fps && room_ok) {
+    } else if (in.fps > high && in.room_ok) {
         g.low = 0;
         if (++g.high >= g.wait && g.rung > 0) g.rung--, g.high = 0, g.hold = kHold, g.since_up = 0;
     } else {
