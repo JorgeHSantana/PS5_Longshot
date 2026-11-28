@@ -43,11 +43,7 @@ const char* tx_upscaler(int) {
                                             "AMD FSR 4 Native AA", "Off (no upscaling)", "Intel XeSS", "Intel XeSS Native AA"};
     // (by engine: DLAA and FSR 4's and XeSS's native AA are the Render resolution row's Native, upscaler_rows.h engine)
 #ifdef __PROSPERO__   // (the console's Auto, upscale_gov.h: the engine the load has it at)
-    if (opts.upscaler_auto) {
-        static char b[64];
-        snprintf(b, sizeof b, "Auto (%s)", t[std::clamp(ur::engine(upscaler_row()), 0, ur::kUpscalers - 1)]);
-        return b;
-    }
+    if (opts.upscaler_auto) return "Auto";   // (the engine the load has it at is not said: the row reads as the choice)
 #endif
     return t[std::clamp(ur::engine(upscaler_row()), 0, ur::kUpscalers - 1)];
 }
