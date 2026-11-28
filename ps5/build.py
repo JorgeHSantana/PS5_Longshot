@@ -255,7 +255,7 @@ def jobs_for(gen_dir):
         lib = os.path.relpath(s, VK).split(os.sep)[0] in ("eden", "sirit")
         fl = vfl + ([shader_stamp] if os.path.basename(s) == "vk_shader.cpp" else []) + \
             ([stamp] if os.path.basename(s) == "vk_menu.cpp" else []) + \
-            (lsfg_fl if os.path.basename(s) == "vk_framegen.cpp" else []) + \
+            (["-DLONGSHOT_LSFG"] if os.path.basename(s) == "vk_framegen.cpp" else []) + \
             (imgui_fl if os.path.basename(s) in IMGUI_USERS else []) + \
             (["-frtti"] if uses_rtti(s) else []) + \
             (["-I" + os.path.join(VK, "fsr4")] if os.path.basename(s) == "vk_fsr4.cpp" else []) + \

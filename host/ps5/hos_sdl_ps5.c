@@ -65,13 +65,11 @@ static void mode_wanted(void) {
 }
 static int window_token;
 void *hos_sdl_window(const char *title, int width, int height, int hidden) {
-    (void)title, (void)width, (void)height, (void)hidden;   /* (the console's screen is never hidden) */
+    (void)hidden;   /* (a window hidden until its first picture: the console has one screen, always shown) */
+    (void)title, (void)width, (void)height;
     mode_wanted();
     return &window_token;
 }
-int hos_sdl_show_window(void *window) { (void)window; return 1; }
-/* (the mouse's cursor over the window, hidden while a controller or the keys are used: the console has none) */
-void hos_sdl_cursor(int shown) { (void)shown; }
 void hos_sdl_fullscreen(void *window, int on) { (void)window, (void)on; }
 void hos_sdl_relative_mouse(void *window, int on) { (void)window, (void)on; }
 int hos_sdl_desktop_size(int *width, int *height) {
@@ -81,6 +79,9 @@ int hos_sdl_desktop_size(int *width, int *height) {
 }
 int hos_sdl_refresh_mhz(void *window) { (void)window; return mode_mhz; }
 void hos_sdl_pixel_size(void *window, int *width, int *height) { (void)window; *width = mode_w, *height = mode_h; }
+int hos_sdl_show_window(void *window) { (void)window; return 1; }
+/* (the mouse's cursor over the window, hidden while a controller or the keys are used: the console has none) */
+void hos_sdl_cursor(int shown) { (void)shown; }
 void hos_sdl_window_size(void *window, int *width, int *height) { (void)window; *width = mode_w, *height = mode_h; }
 /* (one display, the console's own, always the whole screen: nothing to list and no other to move to) */
 struct MkwVkMonitor;
@@ -210,30 +211,6 @@ int hos_sdl_output_count(void) { return 0; }
 int hos_sdl_output_info(int index, char *id, int id_capacity, char *name, int name_capacity) {
     (void)index, (void)id, (void)id_capacity, (void)name, (void)name_capacity;
     return 0;
-}
-int hos_sdl_output_resolve(const char *id) { (void)id; return -1; }
-int hos_sdl_output_channels(int index) { (void)index; return 0; }
-int hos_sdl_pad_audio_endpoint(void *pad) { (void)pad; return -1; }
-int hos_sdl_pad_headphones(void *pad) { (void)pad; return -1; }
-uint16_t hos_sdl_pad_product(void *pad) { (void)pad; return 0; }
-int hos_sdl_pad_wireless(void *pad) { (void)pad; return -1; }
-/* (a virtual pad is another program's on a PC: the console's pad is the DualSense itself) */
-int hos_sdl_pad_virtual(int32_t id, int open_index) { (void)id; (void)open_index; return 0; }
-int hos_sdl_pad_rumble_triggers(void *pad, uint16_t left, uint16_t right, uint32_t ms) {
-    (void)pad, (void)left, (void)right, (void)ms;
-    return 0;
-}
-const char *hos_sdl_pad_path(void *pad) { (void)pad; return ""; }
-int hos_sdl_hid_can(void) { return 0; }
-void *hos_sdl_hid_open(const char *path) { (void)path; return NULL; }
-int hos_sdl_hid_write(void *hid, const void *data, int size) { (void)hid, (void)data, (void)size; return -1; }
-void hos_sdl_hid_close(void *hid) { (void)hid; }
-
-/* ---- microphones: none ---- */
-int hos_sdl_mic_list(uint32_t *ids, char (*names)[128], int max) { (void)ids, (void)names, (void)max; return 0; }
-void *hos_sdl_mic_open(uint32_t id, int freq, int channels, uint16_t sdl_format) {
-    (void)id, (void)freq, (void)channels, (void)sdl_format;
-    return NULL;
 }
 int hos_sdl_output_resolve(const char *id) { (void)id; return -1; }
 int hos_sdl_output_channels(int index) { (void)index; return 0; }
