@@ -42,6 +42,8 @@ void menu_row_top(const int* value, int hi);   // (the row of this value ends at
 int upscaler();   // (the upscaler that runs now, upscaler_rows.h's: what the Upscaler row shows)
 unsigned upscalers_available();   // (one bit per upscaler that runs here: upscaler_rows.h bit)
 void env_release(const int* value);   // (a row the environment held for the run, set by the menu: saved from now on)
+void console_preset_apply(int which);   // (PS5: the PS5 / PS5 Pro rows, menu/upscale_auto_ps5.cpp: 1 the PS5's, 2 the Pro's)
+extern int console_preset_applied;      // (the one applied this run, 0 none)
 void weak_laptop_apply();   // (Set up for a weak laptop: Minimum's rows and lighter still, the restart asked, saved)
 extern bool laptop_applied;   // (it was, this run)
 void bug_report_save();   // (the Bug report: gathered from the whole menu, written on a thread: vk_bug_report.h)

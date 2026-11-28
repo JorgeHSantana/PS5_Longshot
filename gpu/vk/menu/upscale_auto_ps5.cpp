@@ -8,6 +8,8 @@
 #include "upscaler_rows.h"
 #include "vk_menu.h"
 
+#include <string>
+
 namespace mkwvk {
 
 namespace {
@@ -19,6 +21,24 @@ MODULE_HINTS(hn_mode_auto, 0,
 
 MENU_MODULE(upscale_auto_ps5) {
     menu::tab("graphics")
+        .row({.key = "console_preset_ps5",
+              .label = "PS5 preset",
+              .help = "Sets the rows as measured on a PS5: 1280x720 with the handheld profile, the upscaler by the load from FSR 4, "
+                      "Sharpness 100%, frame generation 2x, grass at 4x. The output's size and the profile apply after a restart.",
+              .kind = menu::Kind::Action,
+              .choices = {"Apply", "Applied"},
+              .text = MENU_HOOK([](int) { return std::string(console_preset_applied == 1 ? "Applied" : "Apply"); }),
+              .on_activate = MENU_HOOK([] { console_preset_apply(1); })},
+             menu::before("quality_preset").order(10))
+        .row({.key = "console_preset_pro",
+              .label = "PS5 Pro preset",
+              .help = "Sets the rows as measured on a PS5 Pro: 3200x1800 docked, FSR 3.1 with the game's dynamic resolution, "
+                      "Sharpness 70%, frame generation 2x. The output's size and the profile apply after a restart.",
+              .kind = menu::Kind::Action,
+              .choices = {"Apply", "Applied"},
+              .text = MENU_HOOK([](int) { return std::string(console_preset_applied == 2 ? "Applied" : "Apply"); }),
+              .on_activate = MENU_HOOK([] { console_preset_apply(2); })},
+             menu::before("quality_preset").order(20))
         .row({.key = "mode_auto",
               .label = "Auto resolution (by the load)",
               .help = "Lets the GPU's load choose between Quality, Balanced and Performance.",

@@ -1244,6 +1244,50 @@ void prompts_at_once(const Row& r) {
 // with 120-200 ms of GPU time a frame on the game's own dynamic resolution, docked at 2048 x 1152
 } // namespace   // (#1633: asked by the modules too, menu_module.h's "what modules ask the renderer")
 bool laptop_applied = false;
+/// (PS5) The Graphics tab's PS5 and PS5 Pro rows (menu/upscale_auto_ps5.cpp): the rows as they were set on each console
+/// after the measuring there, in one press. The PS5's (a base console, 2026-11-27): 1280x720 with the handheld profile (as
+/// fast as docked, 80 to 300 MiB more free), the upscaler by the load from FSR 4 (upscale_gov.h), Sharpness 100, frame
+/// generation 2x by Lossless Scaling's where its file is (else the network's), grass at 4x. The Pro's (2026-11-22): 3200x1800
+/// docked, FSR 3.1 with the game's dynamic resolution, Sharpness 70, the same frame generation; the upscaler by the load is
+/// off there (not measured on a Pro). The output's size and the profile take a restart, asked at the next close
+int console_preset_applied = 0;
+void console_preset_apply(int which) {
+#ifdef __PROSPERO__
+    const bool pro = which == 2;
+    for (int* v : {&opts.dlss, &opts.resolution, &opts.sharpness, &opts.handheld, &opts.framegen, &opts.framegen_by,
+                   &opts.output_res, &opts.upscale, &opts.anisotropy, &opts.grass_distance})
+        env_release(v);
+    opts.output_res = pro ? output_choice_of(3200, 1800) : output_choice_of(1280, 720);
+    for (Row& r : rows)
+        if (r.value == &opts.output_res) r.hi = last_choice();
+    opts.handheld = pro ? 0 : 1;
+    const bool fsr4 = fsr4_why() == FSR_OK;
+    opts.dlss = pro || !fsr4 ? (int)ur::FSR3 : (int)ur::FSR4;
+    opts.upscaler_auto = pro ? 0 : 1, opts.mode_auto = pro ? 0 : 1;
+    opts.resolution = pro ? 0 : 3;   // (the Pro: the game's dynamic size; the PS5: Quality, where the load starts from)
+    opts.sharpness = pro ? 70 : 100;
+    opts.upscale = 1, opts.anisotropy = 4;
+    opts.framegen = 1;
+    opts.framegen_by = framegen_lossless_file() ? fg_by::kLossless : fg_by::kMihawk;
+    if (!pro) opts.grass_distance = 3, grass_distance_now.store(3, std::memory_order_relaxed);
+    opts.preset = 0;   // (Custom)
+    samplers_changed();
+    temporal_reset_failure();
+    console_preset_applied = which;
+    menu_refresh = true;
+    {   // (the output's size and the profile take a restart: asked at the next close, as for a row set by hand)
+        int now[mr::kMax];
+        restart_values(now);
+        restart_state.note(now);
+    }
+    save();
+    logf("menu: the %s preset: %s, %s, the upscaler by the load %s, frame generation by %s", pro ? "PS5 Pro" : "PS5",
+         pro ? "3200x1800 docked" : "1280x720 handheld", opts.dlss == ur::FSR4 ? "FSR 4" : "FSR 3.1", pro ? "off" : "on",
+         fg_by::name(opts.framegen_by));
+#else
+    (void)which;
+#endif
+}
 void weak_laptop_apply() {
     apply_preset(1);   // (Minimum: its scaling rows, the handheld profile, its mip trimming on a small or shared GPU)
     env_release(&opts.dlss);
