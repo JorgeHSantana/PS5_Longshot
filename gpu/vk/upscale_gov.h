@@ -165,8 +165,8 @@ inline Gov step(Gov g, int rungs, const In& in) {
 
 /// The console's Upscaler row: Auto, FSR 4 (where it runs), FSR 3.1 (where it runs) and Off, in that order, wrapping. Not
 /// the game's own network (it does not translate on the console, where its input was stretched as Off's is) nor the PC's
-/// engines. *auto_on: whether Auto is chosen, in and out. Returns the engine for opts.dlss: under Auto the one it is at now
-/// when that is one of the three, else the best that runs (the governor moves it from there: menu_upscale_gov_tick). A
+/// engines. *auto_on: whether Auto is chosen, in and out. Returns the engine for opts.dlss: under Auto the best that runs
+/// here (the governor moves it from there: menu_upscale_gov_tick). A
 /// value from another build's file (the game's own, say) steps to Auto with Right and to Off with Left
 inline int step_engine_auto(int upscaler, int* auto_on, int dir, unsigned available) {
     constexpr int kAuto = -1;
@@ -181,10 +181,9 @@ inline int step_engine_auto(int upscaler, int* auto_on, int dir, unsigned availa
         if (*auto_on ? stops[i] == kAuto : stops[i] == e) at = i;
     const int to = at < 0 ? (dir > 0 ? 0 : n - 1) : (at + (dir > 0 ? 1 : n - 1)) % n;
     *auto_on = stops[to] == kAuto;
-    if (stops[to] != kAuto) return stops[to];
-    for (int i = 1; i < n; i++)
-        if (stops[i] == e) return e;
-    return stops[1];   // (the best that runs here; Off when neither FSR does)
+    // (Auto starts from the best that runs here, whatever the row was at: stepped to from Off it kept Off and read
+    // "Auto: Off", the plain stretch until the frame rate was high enough to leave it. Off when neither FSR runs)
+    return stops[to] != kAuto ? stops[to] : stops[1];
 }
 
 } // namespace mkwvk::upscale_gov

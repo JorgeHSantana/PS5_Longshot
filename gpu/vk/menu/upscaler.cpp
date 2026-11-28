@@ -45,7 +45,7 @@ const char* tx_upscaler(int) {
 #ifdef __PROSPERO__   // (the console's Auto, upscale_gov.h: the engine the load has it at)
     if (opts.upscaler_auto) {
         static char b[64];
-        snprintf(b, sizeof b, "Auto: %s", t[std::clamp(ur::engine(upscaler_row()), 0, ur::kUpscalers - 1)]);
+        snprintf(b, sizeof b, "Auto (%s)", t[std::clamp(ur::engine(upscaler_row()), 0, ur::kUpscalers - 1)]);
         return b;
     }
 #endif
