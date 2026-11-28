@@ -4326,6 +4326,9 @@ void menu_init() {
             r.lo = fg_by::kLeast, r.hi = framegen_lossless_file() ? fg_by::kMost : fg_by::kMihawk;
             r.help = "Who makes the frames. Lossless Scaling's is offered with your own Lossless.dll in the game's lossless folder. Changes at once.";
         }
+    // (and the Quality preset row goes on to the console's PS5 and PS5 Pro, kConsolePreset: console_preset_apply)
+    for (Row& r : rows)
+        if (r.value == &opts.preset) r.hi = kConsolePreset + 1;
 #endif
     bool has_options = false;
     bool has_output = false;   // (an output_res= line: the Output resolution chosen; none: hos_output_default, as the host)

@@ -93,11 +93,6 @@ void apply_auto() {
 #endif
 
 namespace {
-#ifdef __PROSPERO__
-constexpr int kPresetLast = 8;   // (the console's row goes on to PS5 and PS5 Pro)
-#else
-constexpr int kPresetLast = 6;
-#endif
 const char* tx_preset(int v) {
     static const char* t[] = {"Custom", "Minimum (4GB)", "Low (6GB)", "Balanced (8GB)", "High (12GB)", "Ultra (16GB+)",
                               "Auto (this PC)", "PS5", "PS5 Pro"};
@@ -124,7 +119,7 @@ MENU_MODULE(preset) {
               .help = "Sets the scaling rows and Shadow resolution for a GPU with that much memory. The Upscaler and Frame "
                       "generation stay yours.",
               .value = &opts.preset,
-              .lo = 0, .hi = kPresetLast,
+              .lo = 0, .hi = 6,
               .text = [](int v) { return std::string(tx_preset(v)); },
               .hint = hn_preset});
 }
