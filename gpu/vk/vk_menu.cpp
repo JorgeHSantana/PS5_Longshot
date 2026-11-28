@@ -4913,6 +4913,11 @@ void menu_upscale_gov_tick(double gpu_ms, double draws, double fps) {
     static ug::Gov g;
     static int windows = 0;
     std::lock_guard lk(menu_mu);
+    // (RX_VK_CONSOLE_PRESET=1 / 2, a test: the PS5 / PS5 Pro preset row pressed once, at the first window in play)
+    if (static bool pressed = false; !pressed && draws >= 150) {
+        pressed = true;
+        if (const int which = env_int("RX_VK_CONSOLE_PRESET", 0); which == 1 || which == 2) console_preset_apply(which);
+    }
     if (!opts.upscaler_auto && !opts.mode_auto) return;
     if (draws < 150 || !(fps > 0) || menu_is_open()) return;
     ug::Rung l[ug::kMaxRungs];
