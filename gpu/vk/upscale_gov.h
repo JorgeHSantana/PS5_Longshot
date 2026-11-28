@@ -53,6 +53,14 @@ inline int ladder(bool algo, bool mode, int up, int res, unsigned available, Run
     return n;
 }
 
+/// Where the next engine's rungs begin after rung at, when at is a smaller 3D under the engine of the rung before it; else -1
+inline int next_engine(const Rung* l, int n, int at) {
+    if (at < 1 || at >= n || l[at].up != l[at - 1].up) return -1;
+    for (int i = at + 1; i < n; i++)
+        if (l[i].up != l[at].up) return i;
+    return -1;
+}
+
 /// Where (up, res) is on a ladder, or -1
 inline int rung_of(const Rung* l, int n, int up, int res) {
     for (int i = 0; i < n; i++)
@@ -68,6 +76,7 @@ struct Gov {
     int wait = 4;              // (windows over the high line a step up takes: doubled when the last one did not hold)
     int since_up = 1000;       // (windows since the last step up)
     float before = 0;          // (the frame rate before the last step down, while that step is still to be judged; else 0)
+    int back = -1;             // (the rung to give back to when the engine tried after a smaller 3D buys nothing either)
     int blocked = 0;           // (windows with no step down: the last one bought nothing, the CPU holds the frame rate)
 };
 constexpr int kDown = 2, kUp = 4, kUpMax = 32, kHold = 1, kHeld = 24, kBlocked = 40;
@@ -82,7 +91,11 @@ constexpr float kGain = 1.03f;
 /// and the CPU holds the frame rate, so the rung is given back and no step down is tried for kBlocked windows.
 /// Up: over the high line four windows in a row; a step up that came down again within kHeld windows doubles that wait (to
 /// kUpMax), one that held puts it back
-inline Gov step(Gov g, int rungs, float fps, float low_fps, float high_fps, bool room_ok) {
+/// skip_to: where the next engine's rungs begin when the rung now is a smaller 3D under the same engine as the one before
+/// (next_engine), else -1. A smaller 3D that bought nothing is not yet the CPU's doing: FSR 4's cost does not follow the 3D's
+/// size (a base PS5, 2026-11-28: Quality to Performance bought nothing where FSR 3.1 bought 6 fps), so the next engine is
+/// tried from the same frame rate before the step is given back
+inline Gov step(Gov g, int rungs, float fps, float low_fps, float high_fps, bool room_ok, int skip_to = -1) {
     if (g.rung >= rungs) g.rung = rungs - 1;
     if (g.rung < 0) g.rung = 0;
     if (rungs < 2 || !(fps > 0)) return g;
@@ -95,11 +108,17 @@ inline Gov step(Gov g, int rungs, float fps, float low_fps, float high_fps, bool
     }
     if (g.before > 0) {   // (the step down's verdict)
         const bool gained = fps >= g.before * kGain;
-        g.before = 0;
-        if (!gained && g.rung > 0) {
-            g.rung--, g.low = g.high = 0, g.hold = kHold, g.blocked = kBlocked;
+        if (!gained && g.rung > 0 && g.back < 0 && skip_to > g.rung && skip_to < rungs) {
+            g.back = g.rung - 1, g.rung = skip_to, g.low = g.high = 0, g.hold = kHold;   // (g.before: still the one to beat)
             return g;
         }
+        g.before = 0;
+        if (!gained && g.rung > 0) {
+            g.rung = g.back >= 0 ? g.back : g.rung - 1;
+            g.back = -1, g.low = g.high = 0, g.hold = kHold, g.blocked = kBlocked;
+            return g;
+        }
+        g.back = -1;
     }
     if (fps < low_fps) {
         g.high = 0;

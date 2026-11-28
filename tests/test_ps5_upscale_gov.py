@@ -106,6 +106,26 @@ int main() {
     z = step(z, 8, 0.0f, 40.0f, 50.0f, true);
     CHECK("no frame rate measured: nothing", z.rung == 0 && z.low == 0);
 
+    // a smaller 3D that buys nothing: the next engine is tried before the step is given back
+    n = ladder(true, true, ur::GAME, 0, all, l);
+    CHECK("next_engine", next_engine(l, n, 1) == 3 && next_engine(l, n, 2) == 3 && next_engine(l, n, 0) == -1 &&
+          next_engine(l, n, 3) == -1 && next_engine(l, n, 4) == 7 && next_engine(l, n, 7) == -1);
+    Gov s;
+    s = step(s, 8, 30.0f, 40.0f, 50.0f, true, next_engine(l, n, s.rung));
+    s = step(s, 8, 30.0f, 40.0f, 50.0f, true, next_engine(l, n, s.rung));
+    s = step(s, 8, 30.0f, 40.0f, 50.0f, true, next_engine(l, n, s.rung));   // (held out)
+    s = step(s, 8, 30.2f, 40.0f, 50.0f, true, next_engine(l, n, s.rung));
+    CHECK("FSR 4 at Balanced bought nothing: FSR 3.1 at Quality, to beat the same frame rate", s.rung == 3 && s.back == 0 &&
+          s.before == 30.0f && !s.blocked);
+    Gov s2 = s;
+    s = step(s, 8, 36.0f, 40.0f, 50.0f, true, next_engine(l, n, s.rung));   // (held out)
+    s = step(s, 8, 36.0f, 40.0f, 50.0f, true, next_engine(l, n, s.rung));
+    CHECK("it bought 6 fps: kept", s.rung == 3 && s.back == -1 && s.before == 0 && !s.blocked);
+    s2 = step(s2, 8, 30.0f, 40.0f, 50.0f, true, next_engine(l, n, s2.rung));   // (held out)
+    s2 = step(s2, 8, 30.1f, 40.0f, 50.0f, true, next_engine(l, n, s2.rung));
+    CHECK("nor did the engine: back to where it was, and no step down for a while", s2.rung == 0 && s2.back == -1 &&
+          s2.blocked == kBlocked);
+
     // the Upscaler row with Auto as a stop
     int a = 0;
     CHECK("Right from the game's own: FSR 3.1", step_engine_auto(ur::GAME, &a, 1, all) == ur::FSR3 && !a);

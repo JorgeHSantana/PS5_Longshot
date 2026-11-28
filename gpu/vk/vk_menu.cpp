@@ -4886,7 +4886,7 @@ void menu_upscale_gov_tick(double gpu_ms, double draws, double fps) {
         const float cap = target > 0 ? (float)(1000.0 / target) : 0.0f;
         float low = low_fps, high = low_fps * 1.25f;
         if (cap > 0 && high > cap * 0.97f) high = cap * 0.97f, low = std::min(low, cap * 0.85f);
-        g = ug::step(g, n, (float)fps, low, high, room >= room_line);
+        g = ug::step(g, n, (float)fps, low, high, room >= room_line, ug::next_engine(l, n, g.rung));
     }
     if (g.rung >= n) g.rung = n - 1;
     if (at == g.rung) return;
