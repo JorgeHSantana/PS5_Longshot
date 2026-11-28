@@ -4856,8 +4856,8 @@ bool walk_to(State state, At at, Step step, int limit) {
 /// preset. RX_VK_AUTO_TUNE=0: off. Before the tuning, in play (the upscaler has run, NGX has answered): the Render resolution for
 /// the upscaler that runs, when it is not the one Auto chose (auto_settings.h resolution_for)
 /// (PS5) The upscaler by the GPU's load (upscale_gov.h), each of the replay's 120-present windows: with the Upscaler row or
-/// the Resolution mode row at Auto, a rung down the ladder while the GPU holds the frame rate and back up when it has time to
-/// spare, written to opts.dlss and opts.resolution as the rows would. Not while the menu is open (the player is choosing) or
+/// the Auto resolution row on, a rung down the ladder while the frame rate is under the low line and back up when it is over
+/// the high one, written to opts.dlss and opts.resolution as the rows would. Not while the menu is open (the player is choosing) or
 /// out of play (under 150 draws: a menu of the game's, a movie). RX_VK_UPSCALE_GOV_CYCLE=<n>, a test: the next rung every n
 /// windows, round and round. RX_VK_UPSCALE_GOV_ROOM_MB: the free direct memory under which it does not go up (400)
 void menu_upscale_gov_tick(double gpu_ms, double draws, double fps) {
@@ -4865,6 +4865,7 @@ void menu_upscale_gov_tick(double gpu_ms, double draws, double fps) {
     namespace ug = upscale_gov;
     static const int cycle = env_int("RX_VK_UPSCALE_GOV_CYCLE", 0);
     static const uint64_t room_line = (uint64_t)env_int("RX_VK_UPSCALE_GOV_ROOM_MB", 400) << 20;
+    static const float low_fps = (float)env_int("RX_VK_UPSCALE_GOV_FPS", 40);
     static ug::Gov g;
     static int windows = 0;
     std::lock_guard lk(menu_mu);
@@ -4880,7 +4881,12 @@ void menu_upscale_gov_tick(double gpu_ms, double draws, double fps) {
     if (cycle > 0) {
         if (windows % cycle == 0) g.rung = (g.rung + 1) % n;
     } else {
-        g = ug::step(g, n, (float)gpu_ms, frame_ms, (float)fps_target_ms(), room >= room_line);
+        // (the lines: 40 and 50 fps, RX_VK_UPSCALE_GOV_FPS=<low> another pair a quarter apart; under a cap, 85 % and 97 % of it)
+        const double target = fps_target_ms();
+        const float cap = target > 0 ? (float)(1000.0 / target) : 0.0f;
+        float low = low_fps, high = low_fps * 1.25f;
+        if (cap > 0 && high > cap * 0.97f) high = cap * 0.97f, low = std::min(low, cap * 0.85f);
+        g = ug::step(g, n, (float)fps, low, high, room >= room_line);
     }
     if (g.rung >= n) g.rung = n - 1;
     if (at == g.rung) return;
@@ -4892,9 +4898,9 @@ void menu_upscale_gov_tick(double gpu_ms, double draws, double fps) {
     samplers_changed();   // (the upscalers' texture LOD bias follows the 3D's share, as when the rows are set)
     temporal_reset_failure();
     menu_refresh = true;
-    logf("vk: the upscaler by the load: rung %d of %d, %s at %d%% (from rung %d): the GPU at %.1f ms of a %.1f ms frame, %llu MiB "
-         "free", g.rung, n, name[std::clamp(opts.dlss, 0, ur::kUpscalers - 1)], ur::percent(opts.resolution), at, gpu_ms, frame_ms,
-         (unsigned long long)(room >> 20));
+    logf("vk: the upscaler by the load: rung %d of %d, %s at %d%% (from rung %d): %.1f fps, the GPU at %.1f ms of a %.1f ms frame, "
+         "%llu MiB free%s", g.rung, n, name[std::clamp(opts.dlss, 0, ur::kUpscalers - 1)], ur::percent(opts.resolution), at, fps,
+         gpu_ms, frame_ms, (unsigned long long)(room >> 20), g.blocked == ug::kBlocked ? "; the step down bought nothing" : "");
     save();
 #else
     (void)gpu_ms, (void)draws, (void)fps;

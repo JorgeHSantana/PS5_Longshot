@@ -1,6 +1,6 @@
 /* (PS5) The upscaler by the GPU's load: the Upscaler row's Auto and the Resolution mode row's Auto (menu/upscaler.cpp), as
    plain functions. A ladder of (upscaler, Render resolution) rungs, best picture first, and a governor that goes a rung down
-   while the GPU is what holds the frame rate and back up, slowly, when it has time to spare. No Vulkan, no menu:
+   while the frame rate is under a line (and the step buys some) and back up, slowly, when it is over another. No Vulkan, no menu:
    tests/test_ps5_upscale_gov.py checks them.
 
    Why steps and not the game's dynamic resolution alone: on the console FSR 4 costs about 4 ms of GPU time a frame whatever
@@ -60,46 +60,59 @@ inline int rung_of(const Rung* l, int n, int up, int res) {
     return -1;
 }
 
-/// The governor's state. A window is 120 of the game's presents (vk_replay.cpp), two to three seconds
+/// The governor's state. A window is 120 of the game's presents (vk_replay.cpp), two to four seconds
 struct Gov {
     int rung = 0;
-    int over = 0, under = 0;   // (windows in a row over the high line, under the low one)
+    int low = 0, high = 0;     // (windows in a row under the low line, over the high one)
     int hold = 0;              // (windows left out after a step: targets made again, an engine's first frames)
-    int wait = 4;              // (windows under the low line a step up takes: doubled when the last one did not hold)
+    int wait = 4;              // (windows over the high line a step up takes: doubled when the last one did not hold)
     int since_up = 1000;       // (windows since the last step up)
+    float before = 0;          // (the frame rate before the last step down, while that step is still to be judged; else 0)
+    int blocked = 0;           // (windows with no step down: the last one bought nothing, the CPU holds the frame rate)
 };
-constexpr int kDown = 2, kUp = 4, kUpMax = 32, kHold = 2, kHeld = 24;
-constexpr float kBusyHigh = 0.90f, kBusyLow = 0.65f;
+constexpr int kDown = 2, kUp = 4, kUpMax = 32, kHold = 1, kHeld = 24, kBlocked = 40;
+constexpr float kGain = 1.03f;
 
-/// One window. gpu_ms: the GPU's own time a frame; frame_ms: the frame time the game ran at; cap_ms: the one it aims for
-/// (0: none). room_ok: memory is not short (no step up otherwise: a larger 3D and FSR 4 take some).
-/// Down: the GPU busy for 90 % of the frame, the frame rate short of its cap, two windows in a row.
-/// Up: the GPU busy for less than 65 %, four windows in a row; a step up that came down again within kHeld windows doubles
-/// that wait (to kUpMax), one that held puts it back
-inline Gov step(Gov g, int rungs, float gpu_ms, float frame_ms, float cap_ms, bool room_ok) {
+/// One window, by the frame rate itself. (The GPU's share of the frame was the first rule and never moved: on a base PS5 at
+/// 1080p it read 57 % with FSR 4 at Quality, where FSR 3.1 ran 6 fps faster and the plain stretch 8 to 10: the GPU's time is
+/// on the frame's path long before it fills it. 2026-11-28.)
+/// fps: the window's. low_fps, high_fps: the lines (menu_upscale_gov_tick: 40 and 50, under the cap when there is one).
+/// room_ok: memory is not short (no step up otherwise: a larger 3D and FSR 4 take some).
+/// Down: under the low line two windows in a row. The first window measured after it judges the step: less than 3 % faster
+/// and the CPU holds the frame rate, so the rung is given back and no step down is tried for kBlocked windows.
+/// Up: over the high line four windows in a row; a step up that came down again within kHeld windows doubles that wait (to
+/// kUpMax), one that held puts it back
+inline Gov step(Gov g, int rungs, float fps, float low_fps, float high_fps, bool room_ok) {
     if (g.rung >= rungs) g.rung = rungs - 1;
     if (g.rung < 0) g.rung = 0;
-    if (rungs < 2 || !(gpu_ms > 0) || !(frame_ms > 0)) return g;
+    if (rungs < 2 || !(fps > 0)) return g;
     if (g.since_up < 1000) g.since_up++;
     if (g.since_up == kHeld) g.wait = kUp;
+    if (g.blocked > 0) g.blocked--;
     if (g.hold > 0) {
         g.hold--;
         return g;
     }
-    const float busy = gpu_ms / frame_ms;
-    const bool short_of_cap = !(cap_ms > 0) || frame_ms > cap_ms * 1.04f;
-    if (busy > kBusyHigh && short_of_cap) {
-        g.under = 0;
-        if (++g.over >= kDown && g.rung < rungs - 1) {
-            g.rung++, g.over = 0, g.hold = kHold;
+    if (g.before > 0) {   // (the step down's verdict)
+        const bool gained = fps >= g.before * kGain;
+        g.before = 0;
+        if (!gained && g.rung > 0) {
+            g.rung--, g.low = g.high = 0, g.hold = kHold, g.blocked = kBlocked;
+            return g;
+        }
+    }
+    if (fps < low_fps) {
+        g.high = 0;
+        if (++g.low >= kDown && g.rung < rungs - 1 && !g.blocked) {
+            g.rung++, g.low = 0, g.hold = kHold, g.before = fps;
             if (g.since_up < kHeld) g.wait = g.wait * 2 > kUpMax ? kUpMax : g.wait * 2;
             g.since_up = 1000;
         }
-    } else if (busy < kBusyLow && room_ok) {
-        g.over = 0;
-        if (++g.under >= g.wait && g.rung > 0) g.rung--, g.under = 0, g.hold = kHold, g.since_up = 0;
+    } else if (fps > high_fps && room_ok) {
+        g.low = 0;
+        if (++g.high >= g.wait && g.rung > 0) g.rung--, g.high = 0, g.hold = kHold, g.since_up = 0;
     } else {
-        g.over = g.under = 0;
+        g.low = g.high = 0;
     }
     return g;
 }
