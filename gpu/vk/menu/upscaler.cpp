@@ -384,12 +384,24 @@ MENU_MODULE(upscaler) {
               .shown = MENU_HOOK([] { return !ur::render_fixed(upscaler()); }),
               .hint = hn_dynamic_resolution,
               .on_change = MENU_HOOK([](int v) {
+#ifdef __PROSPERO__
+                  // (the console: the 3D's size in steps by the frame rate, Quality, Balanced, Performance under the engine,
+                  // and with the Upscaler at Auto the next engine after them: one ladder, upscale_gov.h. Not the game's own
+                  // dynamic size, which the ladder cannot see. On starts from Quality; Off keeps the size it was at)
+                  opts.mode_auto = v != 0;
+                  if (v || !ur::percent(opts.resolution)) opts.resolution = 3;
+#else
                   int next_up = upscaler();
                   opts.resolution = ur::toggle_dynamic_resolution(upscaler(), opts.resolution, v != 0, &last_fixed_resolution, &next_up);
                   if (next_up != upscaler()) opts.dlss = next_up;
+#endif
               }),
               .unsaved = true,
+#ifdef __PROSPERO__
+              .sync = MENU_HOOK([] { return opts.mode_auto || !ur::percent(opts.resolution) ? 1 : 0; })},
+#else
               .sync = MENU_HOOK([] { return ur::dynamic_resolution_on(upscaler(), opts.resolution) ? 1 : 0; })},
+#endif
              menu::after("handheld_profile").order(35))
         .row({.key = "resolution",
               .label = "Render resolution",
@@ -397,7 +409,11 @@ MENU_MODULE(upscaler) {
               .kind = menu::Kind::Slider,
               .value = &opts.resolution,
               .lo = 0, .hi = ur::kValues - 1,
+#ifdef __PROSPERO__   // (hidden while Dynamic resolution moves it: upscale_gov.h)
+              .shown = MENU_HOOK([] { return !opts.mode_auto && ur::percent(opts.resolution) != 0; }),
+#else
               .shown = MENU_HOOK([] { return !ur::dynamic_resolution_on(upscaler(), opts.resolution); }),
+#endif
               .locked = MENU_HOOK([] { return fixed_by_line(ur::render_fixed(upscaler()), hn_resolution(opts.resolution, -1)); }),
               .text = MENU_HOOK([](int v) { return std::string(tx_resolution(v)); }),
               .hint = MENU_HOOK(hn_resolution),

@@ -1277,8 +1277,8 @@ void console_preset_apply(int which) {
     opts.handheld = pro ? 0 : 1;
     const bool fsr4 = fsr4_why() == FSR_OK;
     opts.dlss = pro || !fsr4 ? (int)ur::FSR3 : (int)ur::FSR4;
-    opts.upscaler_auto = pro ? 0 : 1, opts.mode_auto = 0;
-    opts.resolution = 0;   // (Dynamic resolution on: the game's own)
+    opts.upscaler_auto = pro ? 0 : 1, opts.mode_auto = 1;
+    opts.resolution = 3;   // (Dynamic resolution on: the ladder's steps, from Quality)
     opts.sharpness = pro ? 70 : 100;
     opts.upscale = 1, opts.anisotropy = 4;
     opts.framegen = 1;
@@ -1391,7 +1391,7 @@ void set_row(Row& r, int v, int dir, bool keep = true) {
     }
     if (r.setting && r.setting->on_change) r.setting->on_change(*r.value);   // (#1633: a module's row's own)
 #ifdef __PROSPERO__   // (the Render resolution set by hand, or the game's dynamic one chosen: Auto resolution is left)
-    if (r.value != &opts.mode_auto && opts.resolution != prev_res) opts.mode_auto = 0;
+    if (r.value == &opts.resolution && opts.resolution != prev_res) opts.mode_auto = 0;
 #endif
     if (r.value == &opts.transition_autosave) sync_transition_autosave();
     if (r.value == &opts.grass_distance) grass_distance_now.store(opts.grass_distance, std::memory_order_relaxed);
@@ -4965,6 +4965,8 @@ void menu_upscale_gov_tick(double gpu_ms, double draws, double fps) {
         pressed = true;
         if (const int which = env_int("RX_VK_CONSOLE_PRESET", 0); which == 1 || which == 2) console_preset_apply(which);
     }
+    // (the game's own dynamic size, from a file of before: the console's Dynamic resolution is the ladder's steps)
+    if (!ur::percent(opts.resolution)) opts.mode_auto = 1, opts.resolution = 3, samplers_changed(), menu_refresh = true;
     if (!opts.upscaler_auto && !opts.mode_auto) return;
     if (draws < 150 || !(fps > 0) || menu_is_open()) return;
     ug::Rung l[ug::kMaxRungs];
