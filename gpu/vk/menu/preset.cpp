@@ -29,6 +29,12 @@ uint64_t auto_fp = 0;                // (this PC's, menu_auto_for_gpu)
 uint64_t auto_tuned = 0;             // (the fingerprint the measured tuning in play finished for: auto_tuned=)
 ::auto_settings::Tuning auto_tuning;   // (the measured tuning in play, menu_auto_tune; its steps kept as auto_steps=)
 void apply_preset(int p) {
+#ifdef __PROSPERO__   // (the console's two: every row as it was set on that console, vk_menu.cpp console_preset_apply)
+    if (p == kConsolePreset || p == kConsolePreset + 1) {
+        console_preset_apply(p - kConsolePreset + 1);
+        return;
+    }
+#endif
     if (p == kAutoPreset) {
         apply_auto();   // (chosen on the row: all of its rows, as any preset)
         return;
@@ -87,10 +93,15 @@ void apply_auto() {
 #endif
 
 namespace {
+#ifdef __PROSPERO__
+constexpr int kPresetLast = 8;   // (the console's row goes on to PS5 and PS5 Pro)
+#else
+constexpr int kPresetLast = 6;
+#endif
 const char* tx_preset(int v) {
     static const char* t[] = {"Custom", "Minimum (4GB)", "Low (6GB)", "Balanced (8GB)", "High (12GB)", "Ultra (16GB+)",
-                              "Auto (this PC)"};
-    return t[std::min(std::max(v, 0), 6)];
+                              "Auto (this PC)", "PS5", "PS5 Pro"};
+    return t[std::min(std::max(v, 0), 8)];
 }
 MODULE_HINTS(hn_preset, 0, "Each row as you set it. Changing most rows yourself comes back to Custom.",
              "Resolution 50% (with DLSS its nearest mode), Lanczos, Sharpness 30%, the Handheld Profile.",
@@ -99,7 +110,11 @@ MODULE_HINTS(hn_preset, 0, "Each row as you set it. Changing most rows yourself 
              "Resolution 100% (with DLSS its nearest mode), Lanczos, Sharpness 40%.",
              "Resolution 100% (with DLSS its nearest mode), Lanczos, Sharpness 50%.",
              "Chosen for this PC from its graphics card, video memory and screen, and chosen again when they change. The log's "
-             "\"Auto (this PC)\" line says why.")
+             "\"Auto (this PC)\" line says why.",
+             "For a PS5 or PS5 Slim: 1280x720 with the handheld profile, Upscaler Auto, Dynamic resolution on, Sharpness 100%, "
+             "frame generation 2x, grass at 4x. The output's size and the profile apply after a restart.",
+             "For a PS5 Pro: 3200x1800 docked, FSR 3.1, Dynamic resolution on, Sharpness 70%, frame generation 2x. The output's "
+             "size and the profile apply after a restart.")
 } // namespace
 
 MENU_MODULE(preset) {
@@ -109,7 +124,7 @@ MENU_MODULE(preset) {
               .help = "Sets the scaling rows and Shadow resolution for a GPU with that much memory. The Upscaler and Frame "
                       "generation stay yours.",
               .value = &opts.preset,
-              .lo = 0, .hi = 6,
+              .lo = 0, .hi = kPresetLast,
               .text = [](int v) { return std::string(tx_preset(v)); },
               .hint = hn_preset});
 }

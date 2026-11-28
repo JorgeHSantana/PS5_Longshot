@@ -1258,9 +1258,9 @@ void prompts_at_once(const Row& r) {
 // with 120-200 ms of GPU time a frame on the game's own dynamic resolution, docked at 2048 x 1152
 } // namespace   // (#1633: asked by the modules too, menu_module.h's "what modules ask the renderer")
 bool laptop_applied = false;
-/// (PS5) The Graphics tab's PS5 and PS5 Pro rows (menu/upscale_auto_ps5.cpp): the rows as they were set on each console
-/// after the measuring there, in one press. The PS5's (a base console, 2026-11-27): 1280x720 with the handheld profile (as
-/// fast as docked, 80 to 300 MiB more free), the upscaler by the load from FSR 4 (upscale_gov.h), Sharpness 100, frame
+/// (PS5) The Quality preset row's PS5 and PS5 Pro (menu/preset.cpp, kConsolePreset): the rows as they were set on each console
+/// after the measuring there. The PS5's (a base console, 2026-11-27): 1280x720 with the handheld profile (as
+/// fast as docked, 80 to 300 MiB more free), the Upscaler at Auto (upscale_gov.h) with the game's dynamic resolution, Sharpness 100, frame
 /// generation 2x by Lossless Scaling's where its file is (else the network's), grass at 4x. The Pro's (2026-11-22): 3200x1800
 /// docked, FSR 3.1 with the game's dynamic resolution, Sharpness 70, the same frame generation; the upscaler by the load is
 /// off there (not measured on a Pro). The output's size and the profile take a restart, asked at the next close
@@ -1277,14 +1277,13 @@ void console_preset_apply(int which) {
     opts.handheld = pro ? 0 : 1;
     const bool fsr4 = fsr4_why() == FSR_OK;
     opts.dlss = pro || !fsr4 ? (int)ur::FSR3 : (int)ur::FSR4;
-    opts.upscaler_auto = pro ? 0 : 1, opts.mode_auto = pro ? 0 : 1;
-    opts.resolution = pro ? 0 : 3;   // (the Pro: the game's dynamic size; the PS5: Quality, where the load starts from)
+    opts.upscaler_auto = pro ? 0 : 1, opts.mode_auto = 0;
+    opts.resolution = 0;   // (Dynamic resolution on: the game's own)
     opts.sharpness = pro ? 70 : 100;
     opts.upscale = 1, opts.anisotropy = 4;
     opts.framegen = 1;
     opts.framegen_by = framegen_lossless_file() ? fg_by::kLossless : fg_by::kMihawk;
     if (!pro) opts.grass_distance = 3, grass_distance_now.store(3, std::memory_order_relaxed);
-    opts.preset = 0;   // (Custom)
     samplers_changed();
     temporal_reset_failure();
     console_preset_applied = which;
@@ -1349,6 +1348,7 @@ void set_row(Row& r, int v, int dir, bool keep = true) {
 #ifdef __PROSPERO__   // (the console's row has Auto as one more stop: upscale_gov.h)
     if (r.value == &opts.dlss && dir) {
         v = upscale_gov::step_engine_auto(upscaler_row(), &opts.upscaler_auto, dir, upscalers_available());
+        menu_refresh = true;   // (Auto in or out with the engine as it was: the row's text changes all the same)
     } else
 #endif
     if (r.value == &opts.dlss) v = ur::step_engine(upscaler_row(), dir, upscalers_available());
@@ -4470,7 +4470,7 @@ void menu_init() {
         opts.upscale = 0;
         opts.sharpness = 0;
     }
-    if (opts.preset > 0 && !has_memory_budget) opts.budget = opts.preset;   // (a file from before memory_budget: its preset's)
+    if (opts.preset > 0 && opts.preset <= kAutoPreset && !has_memory_budget) opts.budget = opts.preset;   // (a file from before memory_budget: its preset's)
     if (opts.preset == kAutoPreset && !has_memory_budget) opts.budget = 0;   // (Auto: its tier's, menu_auto_for_gpu)
     menu_debug_rows(opts.descriptor_reuse, opts.sampler_cache);   // (the Debug rows that apply in play: what was loaded)
     fps_level_now.store(fps_stats::level_of(opts.show_fps), std::memory_order_relaxed);
