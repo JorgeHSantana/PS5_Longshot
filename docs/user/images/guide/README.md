@@ -23,7 +23,7 @@ Git commit last compared with the image. Verify the reviewed source and fixture 
 `scripts/check_guide_screenshots.py --review-sources`.
 Older reviews may use a `sha256:` revision computed from the sorted file/hash pairs in `reviewed_source.files`.
 These are real maintained views rendered with synthetic state, not screenshots of a running game or a claim of
-reproducible official binaries. `captured_source` and `reviewed_source` record the exact sources used.
+reproducible official binaries. `captured_source` records the capture inputs; `reviewed_source` records the inputs reviewed for retention.
 
 The screenshots show Longshot's own UI and branding with the launcher's bundled Inter fonts. The launcher
 sources and their license are in [LongshotLauncher](https://git.magicbean.dev/MagicBeanDev/LongshotLauncher);

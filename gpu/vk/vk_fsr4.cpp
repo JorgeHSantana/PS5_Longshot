@@ -1,3 +1,310 @@
+#ifdef __PROSPERO__
+// (longshot PS5 Stage 2) Native Vulkan AMD FSR 4.1.2 (Lite / INT8) static integration via Fsr411::Upscaler.
+// Uses pre-extracted RADV-verified SPIR-V shaders and weights bundled alongside the title under /app0/fsr4/<variant>.
+// No dynamic library loading (no dlopen on PS5) and no background loop unroller needed.
+#include "vk_fsr4.h"
+
+#include <atomic>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <unistd.h>
+#include <vector>
+
+#include "fsr4/fsr411.h"
+#include "vk_gprof.h"
+#include "vk_internal.h"
+#include "vk_temporal.h"
+#include "vk_work.h"   // (last: barriers/commands recorded after this count toward work_epoch)
+
+namespace mkwvk {
+
+namespace {
+
+int env_switch(const char* name) {
+    const char* e = getenv(name);
+    return e && *e ? atoi(e) : -1;
+}
+
+std::atomic<int> g_why{-1};
+
+struct Runtime {
+    std::mutex mu;
+    bool tried = false;
+    bool ok = false;
+    std::string dir;
+    std::string variant;
+    bool mixed_float_dot = false;
+    bool subgroup_size_control = false;
+};
+
+Runtime& rt() {
+    static Runtime& r = *new Runtime;
+    return r;
+}
+
+struct State {
+    std::shared_ptr<Fsr411::Upscaler> upscaler;
+    uint32_t out_w = 0, out_h = 0;
+    bool ultra = false;
+    uint64_t evals = 0;
+    int told_resets = 0;
+};
+
+State& st() {
+    static State& s = *new State;
+    return s;
+}
+
+bool dir_has_assets(const std::string& d) {
+    if (d.empty()) return false;
+    const std::string init = d + "/t1080_m0/initializer.bin";
+    const std::string pp = d + "/t1080_m0/prepass_portable.spv";
+    return access(init.c_str(), R_OK) == 0 && access(pp.c_str(), R_OK) == 0;
+}
+
+std::vector<std::pair<std::string, std::string>> candidate_dirs() {
+    std::vector<std::pair<std::string, std::string>> out;
+    if (const char* e = getenv("RX_VK_FSR_DIR"); e && *e) {
+        out.emplace_back("custom", e);
+    }
+    const char* var = getenv("RX_VK_FSR4_VARIANT");
+    const bool want_int8 = var && (!strcmp(var, "int8") || !strcmp(var, "full") || !strcmp(var, "navi2"));
+    const std::string first_var = want_int8 ? "int8" : "lite";
+    const std::string second_var = want_int8 ? "lite" : "int8";
+    for (const std::string& v : {first_var, second_var}) {
+        out.emplace_back(v, "/app0/fsr4/" + v);
+        out.emplace_back(v, "/data/longshot/PPSA99025/fsr4/" + v);
+        out.emplace_back(v, "/data/eglantineps5/user/fsr4/" + v);
+    }
+    out.emplace_back("direct", "/app0/fsr4");
+    out.emplace_back("direct", "/data/longshot/PPSA99025/fsr4");
+    return out;
+}
+
+bool load() {
+    Runtime& r = rt();
+    std::lock_guard lk(r.mu);
+    if (r.tried) return r.ok;
+    r.tried = true;
+    const auto fail = [](FsrWhy why) {
+        g_why = why;
+        return false;
+    };
+
+    if (env_switch("RX_VK_FSR4") == 0) return fail(FSR_ENV_OFF);
+    if (!dev.device || !dev.physical) return fail(FSR_NO_MODEL);
+
+    for (const auto& [var, d] : candidate_dirs()) {
+        if (dir_has_assets(d)) {
+            r.variant = var;
+            r.dir = d;
+            break;
+        }
+    }
+    if (r.dir.empty()) {
+        logf("vk: AMD FSR 4: no asset set found under /app0/fsr4 or /data/longshot/PPSA99025/fsr4");
+        return fail(FSR_NO_LIBRARY);
+    }
+
+    const bool core_ok = dev.push_descriptor && vkCmdPushDescriptorSetKHR && dev.vk12.shaderInt8 &&
+                         dev.vk12.shaderFloat16 && dev.vk13.shaderIntegerDotProduct &&
+                         dev.vk12.vulkanMemoryModel && dev.vk12.vulkanMemoryModelDeviceScope;
+    if (!core_ok) {
+        logf("vk: AMD FSR 4: GPU lacks required Vulkan 1.3 INT8/FP16/dot-product/push-descriptor features "
+             "(push=%d int8=%d fp16=%d dot=%d mem=%d)",
+             (int)dev.push_descriptor, (int)dev.vk12.shaderInt8, (int)dev.vk12.shaderFloat16,
+             (int)dev.vk13.shaderIntegerDotProduct, (int)dev.vk12.vulkanMemoryModel);
+        return fail(FSR_NO_MODEL);
+    }
+
+    // Check optional extensions on physical device cleanly
+    uint32_t ext_n = 0;
+    vkEnumerateDeviceExtensionProperties(dev.physical, nullptr, &ext_n, nullptr);
+    std::vector<VkExtensionProperties> exts(ext_n);
+    if (ext_n) vkEnumerateDeviceExtensionProperties(dev.physical, nullptr, &ext_n, exts.data());
+    auto has_ext = [&](const char* name) {
+        for (const auto& e : exts)
+            if (!strcmp(e.extensionName, name)) return true;
+        return false;
+    };
+
+    const int portable_env = env_switch("RX_VK_FSR4_PORTABLE");
+    if (portable_env != 1 && has_ext(VK_VALVE_SHADER_MIXED_FLOAT_DOT_PRODUCT_EXTENSION_NAME)) {
+        VkPhysicalDeviceShaderMixedFloatDotProductFeaturesVALVE mfd{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_MIXED_FLOAT_DOT_PRODUCT_FEATURES_VALVE};
+        VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &mfd};
+        vkGetPhysicalDeviceFeatures2(dev.physical, &f2);
+        r.mixed_float_dot = (mfd.shaderMixedFloatDotProductFloat16AccFloat32 == VK_TRUE);
+    } else {
+        r.mixed_float_dot = false;
+    }
+
+    VkPhysicalDeviceSubgroupSizeControlProperties sc{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES};
+    VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &sc};
+    vkGetPhysicalDeviceProperties2(dev.physical, &p2);
+    r.subgroup_size_control = dev.vk13.subgroupSizeControl && sc.minSubgroupSize <= 32 &&
+                              sc.maxSubgroupSize >= 64 &&
+                              (sc.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT);
+
+    logf("vk: AMD FSR 4: native Vulkan (%s) ready at %s (mixed_float_dot=%d, subgroup_ctrl=%d)",
+         r.variant.c_str(), r.dir.c_str(), (int)r.mixed_float_dot, (int)r.subgroup_size_control);
+    r.ok = true;
+    g_why = FSR_OK;
+    return true;
+}
+
+void memory_barrier(VkCommandBuffer cmd, VkAccessFlags2 src_access, VkAccessFlags2 dst_access) {
+    VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    mb.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+    mb.srcAccessMask = src_access;
+    mb.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+    mb.dstAccessMask = dst_access;
+    VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dep.memoryBarrierCount = 1;
+    dep.pMemoryBarriers = &mb;
+    vkCmdPipelineBarrier2(cmd, &dep);
+}
+
+bool start() { return load(); }
+
+void release() {
+    State& s = st();
+    if (!s.upscaler) return;
+    std::shared_ptr<Fsr411::Upscaler> old = std::move(s.upscaler);
+    temporal_later([old] {});   // Release after in-flight frames retire
+    s.upscaler.reset();
+    s.out_w = s.out_h = 0;
+}
+
+int prepare(VkCommandBuffer, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t oh, bool /*native_aa*/,
+            uint32_t* in_w, uint32_t* in_h, const char** why) {
+    if (!load()) {
+        if (why) *why = "FSR 4 unavailable";
+        return -1;
+    }
+    if (!Fsr411::Upscaler::SupportsOutput(ow, oh)) {
+        if (why) *why = "output resolution exceeds 7680x4320";
+        return 0;
+    }
+    State& s = st();
+    const bool ultra = rw > 0 && (float(ow) / float(rw)) >= 2.9f;
+    int made = 1;
+    if (!s.upscaler || s.out_w != ow || s.out_h != oh || s.ultra != ultra) {
+        release();
+        const Runtime& r = rt();
+        s.upscaler = std::make_shared<Fsr411::Upscaler>(dev.physical, dev.device, r.dir,
+                                                        r.mixed_float_dot, r.subgroup_size_control);
+        s.out_w = ow;
+        s.out_h = oh;
+        s.ultra = ultra;
+        made = 2;
+        logf("vk: AMD FSR 4 (%s): initialized context for output %ux%u (%s model)",
+             r.variant.c_str(), ow, oh, ultra ? "Ultra Performance m1" : "Quality/Balanced/Perf m0");
+    }
+    // Match fsr411.cpp mlsr.tex_size / max_render_size == (ow, oh)
+    *in_w = ow;
+    *in_h = oh;
+    return made;
+}
+
+bool evaluate(VkCommandBuffer cmd, const TemporalFrame& f) {
+    State& s = st();
+    if (!s.upscaler || !f.color.view || !f.depth.view || !f.motion.view || !f.output.view) return false;
+
+    Fsr411::Frame fr;
+    fr.cmdbuf = cmd;
+    fr.color = {f.color.image, f.color.view, f.color.width, f.color.height};
+    fr.depth = {f.depth.image, f.depth.view, f.depth.width, f.depth.height};
+    fr.motion = {f.motion.image, f.motion.view, f.motion.width, f.motion.height};
+    fr.output = {f.output.image, f.output.view, f.output.width, f.output.height};
+    fr.render_width = f.render_w;
+    fr.render_height = f.render_h;
+    fr.ultra_performance = s.ultra;
+    fr.jitter[0] = f.jitter[0];
+    fr.jitter[1] = f.jitter[1];
+    fr.motion_scale[0] = 1.0f;
+    fr.motion_scale[1] = 1.0f;
+    fr.pre_exposure = 1.0f;
+    fr.sharpness = 0.0f;   // Sharpness row sharpens later at present
+    fr.sharpen = false;
+    fr.reset = f.reset;
+    fr.auto_exposure = true;
+
+    memory_barrier(cmd, VK_ACCESS_2_MEMORY_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+    bool ok = false;
+    {
+        GprofSpan timed(cmd, "fsr4 Fsr411::Record");
+        ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);
+        ok = s.upscaler->Record(fr);
+        note_work();
+    }
+    memory_barrier(cmd, VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
+
+    if (!ok) {
+        logf("vk: AMD FSR 4: Record failed: %s", s.upscaler->Error().c_str());
+        return false;
+    }
+    if (s.evals++ == 0 || (f.reset && s.told_resets < 20)) {
+        s.told_resets++;
+        logf("vk: AMD FSR 4 (%s): %ux%u -> %ux%u, jitter %+.3f %+.3f px, depth %s%s",
+             s.upscaler->Describe().c_str(), f.render_w, f.render_h, f.output.width, f.output.height,
+             f.jitter[0], f.jitter[1], f.depth_reversed ? "reversed" : "linear",
+             f.reset ? " (history reset)" : "");
+    }
+    return true;
+}
+
+uint64_t memory() {
+    State& s = st();
+    return s.upscaler ? s.upscaler->MemoryBytes() : 0;
+}
+
+/// Fsr411 shaders take linear HDR colour with auto exposure (dlss_prep kSquare=1 -> dlss_out kSquare=0)
+bool hdr() { return true; }
+
+const TemporalEngine kEngine{.name = "AMD FSR 4",
+                             .short_name = "FSR",
+                             .start = start,
+                             .prepare = prepare,
+                             .evaluate = evaluate,
+                             .release = release,
+                             .memory = memory,
+                             .hdr = hdr,
+                             .fsr_depth = true,
+                             .retry = false};
+
+}   // namespace
+
+FsrWhy fsr4_why() {
+    if (!fsr4_built()) return FSR_NOT_BUILT;
+    static const bool env_off = env_switch("RX_VK_FSR4") == 0;
+    if (env_off) return FSR_ENV_OFF;
+    const int cached = g_why.load(std::memory_order_relaxed);
+    return cached >= 0 ? (FsrWhy)cached : FSR_OK;
+}
+
+bool fsr4_built() { return true; }
+const TemporalEngine* fsr4_engine() { return &kEngine; }
+void fsr4_probe() {
+    if (fsr4_why() != FSR_OK || g_why.load(std::memory_order_relaxed) >= 0 || !dev.device) return;
+    load();
+}
+void fsr4_close() {}
+bool fsr4_wants_descriptor_buffer() { return false; }
+// (upstream v3.1.0's FSR 4 model row and its warm at the shader preparation: the console's backend takes its variant
+// from RX_VK_FSR4_VARIANT and the title folder's files, and its pipelines are made at its first frame. No row there)
+int fsr4_model_env() { return -1; }
+Fsr4Model fsr4_model() { return FSR4_MODEL_AUTO; }
+bool fsr4_lite_available() { return false; }
+void fsr4_set_model(Fsr4Model) {}
+void fsr4_prepare_shaders() {}
+
+}   // namespace mkwvk
+#else
 // (longshot) AMD FSR 4, one of the temporal upscaler's engines (vk_fsr4.h). The frame chain it draws with is
 // vk_temporal.cpp's, the same as NVIDIA DLSS's: the colour as the game's network samples it, the depth, the motion (the
 // camera's and the skinned draws' own) and the camera jitter. Here are AMD's library, the upscale context and its dispatch.
@@ -39,12 +346,9 @@
 #endif
 
 #include "fsr4_tune.h"
-#include "menu/output.h"
-#include "upscaler_rows.h"
 #include "spirv_unroll.h"
 #include "spirv_unroll_legacy.h"
 #include "vk_gprof.h"
-#include "vk_menu.h"
 #include "vk_paths.h"
 #include "vk_texture.h"
 
@@ -58,12 +362,8 @@
 namespace mkwvk {
 
 extern std::atomic<bool> present_native_pq;   // (vk_replay.cpp do_present: the game presents its own HDR10 picture, Native)
-// (vk_draw.cpp: a pipeline cache of FSR 4's own in cache/, apart from the translator's files; a pipeline built through it)
-VkPipelineCache own_pipeline_cache(const char* name, size_t* read, bool* refused);
-bool own_pipeline_cache_save(VkPipelineCache cache, const char* name, size_t* saved);
-VkResult own_cache_compute_pipeline(VkPipelineCache cache, const VkComputePipelineCreateInfo* ci, VkPipeline* out);
-VkResult own_cache_sdk_pipelines(PFN_vkCreateComputePipelines create, VkDevice device, VkPipelineCache cache, uint32_t count,
-                                 const VkComputePipelineCreateInfo* infos, const VkAllocationCallbacks* allocator, VkPipeline* pipelines);
+VkResult shared_compute_pipeline(const VkComputePipelineCreateInfo* ci, VkPipeline* out);   // (vk_draw.cpp: through the pipeline cache kept across runs)
+void pipeline_cache_save_play();   // (vk_draw.cpp)
 
 namespace {
 int env_switch(const char* name) {   // (-1: unset)
@@ -87,31 +387,6 @@ FsrWhy fsr4_why() {
     if (env_off) return FSR_ENV_OFF;
     const int w = g_why.load(std::memory_order_relaxed);
     return w < 0 ? FSR_OK : (FsrWhy)w;
-}
-
-int fsr4_model_env() {
-    static const int env = [] {
-        const char* e = getenv("RX_VK_FSR4_MODEL");
-        const int v = fsr4_models::parse_model_env(e);
-        if (e && *e && v < 0) logf("vk: AMD FSR 4: RX_VK_FSR4_MODEL=%s is not auto|lite; using Auto", e);
-        return e && *e && v < 0 ? (int)FSR4_MODEL_AUTO : v;
-    }();
-    return env;
-}
-
-Fsr4Model fsr4_model() {
-    if (!fsr4_built()) return FSR4_MODEL_AUTO;
-    const int env = fsr4_model_env();
-    if (env >= 0) return (Fsr4Model)env;
-    return (Fsr4Model)g_model.load(std::memory_order_relaxed);
-}
-
-bool fsr4_lite_available() {
-    return fsr4_built() && g_lite_available.load(std::memory_order_relaxed);
-}
-
-void fsr4_set_model(Fsr4Model model) {
-    g_model.store((int)model, std::memory_order_relaxed);
 }
 
 #ifdef LONGSHOT_FSR
@@ -156,14 +431,10 @@ struct Context {
     ffxContext context = nullptr;
     uint32_t width = 0, height = 0;   // (its output, which is also the most the render size can be)
     uint64_t memory = 0;              // (what AMD's library says it holds)
-    bool memory_known = false;
     // (made for the game's native HDR (present_native_pq): its scene colour goes past 1 there, and the LDR context, given
     // the colour clamped to 1, cut every highlight at the paper white. Then it takes linear light, HDR, with AMD's own
     // exposure, and the chain does not clamp it: hdr())
     bool hdr = false;
-    Fsr4Model model = FSR4_MODEL_AUTO;      // (the requested model: the context key)
-    Fsr4Model effective = FSR4_MODEL_AUTO;  // (what AMD made: Auto when Lite fell back)
-    bool tuned = false;
     ~Context() {
         if (context) lib().destroy(&context, nullptr);
     }
@@ -176,7 +447,6 @@ struct State {
     std::chrono::steady_clock::time_point last{};
     uint64_t evals = 0;
     int told_resets = 0;
-    bool retry_evaluation = false;
 };
 State& st() {
     static State& s = *new State;   // (never destroyed: lib()'s note)
@@ -385,9 +655,6 @@ bool on() {
     static const bool v = dev.policy.fsr4_tune;   // (device_policy.h: AMD's GPUs, unless the switch says off)
     return v;
 }
-/// The context being made is not tuned (forced Lite on a full-model card): create_buffer, create_shader_module and
-/// create_compute_pipelines pass through. cmd_dispatch is not gated: an older Auto context's tail is still served
-void suppress(bool on) { suppressed.store(on, std::memory_order_relaxed); }
 /// What the system can still commit: Windows' commit charge left (RAM and page file), Linux's available memory and free swap.
 /// True when unknown
 bool build_headroom(uint64_t* avail, uint64_t want = kBuildHeadroom) {
@@ -423,7 +690,6 @@ void forget_locked(VkBuffer b) {
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL create_buffer(VkDevice d, const VkBufferCreateInfo* ci, const VkAllocationCallbacks* a, VkBuffer* b) {
-    if (suppressed.load(std::memory_order_relaxed)) return real_cb(d, ci, a, b);
     VkBufferCreateInfo c = *ci;
     const bool grow = (ci->usage & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) && ci->size > (64ull << 20);
     // (the tail is written with vkCmdUpdateBuffer: its buffer a transfer's destination, whatever the library asked)
@@ -625,7 +891,6 @@ bool make_layout(VkDevice d, const LayoutCopy& lc, VkPipelineLayout* layout, std
 
 VKAPI_ATTR VkResult VKAPI_CALL create_shader_module(VkDevice d, const VkShaderModuleCreateInfo* ci, const VkAllocationCallbacks* a,
                                                    VkShaderModule* m) {
-    if (suppressed.load(std::memory_order_relaxed)) return real_csm(d, ci, a, m);
     const uint32_t* code = ci->pCode;
     const size_t words = ci->codeSize / 4;
     const std::string entry = fsr4_tune::entry_name(code, words);
@@ -887,7 +1152,6 @@ void build_unrolled(VkPipeline original, uint64_t token, std::shared_ptr<const s
 VKAPI_ATTR VkResult VKAPI_CALL create_compute_pipelines(VkDevice d, VkPipelineCache cache, uint32_t n,
                                                        const VkComputePipelineCreateInfo* ci, const VkAllocationCallbacks* a,
                                                        VkPipeline* p) {
-    if (suppressed.load(std::memory_order_relaxed)) return real_ccp(d, cache, n, ci, a, p);
     std::vector<VkComputePipelineCreateInfo> v(ci, ci + n);
     std::vector<VkPipelineShaderStageRequiredSubgroupSizeCreateInfo> lanes(n);
     std::vector<uint8_t> kind(n, 0);
@@ -941,10 +1205,7 @@ VKAPI_ATTR VkResult VKAPI_CALL create_compute_pipelines(VkDevice d, VkPipelineCa
             layers64++;
         }
     }
-    // Keep the SDK's ordinary pipelines in the same cache as the optimized variants.
-    const VkPipelineCache pipeline_cache = cache ? cache : own_cache();
-    const VkResult r = own_cache_sdk_pipelines(real_ccp, d, pipeline_cache, n, v.data(), a, p);
-    if (r == VK_ERROR_DEVICE_LOST) device_lost("FSR 4 pipeline creation");
+    const VkResult r = real_ccp(d, cache, n, v.data(), a, p);
     for (VkShaderModule m : own)
         if (m) real_dsm(d, m, nullptr);
     if (r != VK_SUCCESS) return r;
@@ -1075,38 +1336,28 @@ VKAPI_ATTR void VKAPI_CALL cmd_dispatch(VkCommandBuffer cb, uint32_t x, uint32_t
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL device_proc(VkDevice d, const char* name) {
     PFN_vkVoidFunction f = vkGetDeviceProcAddr(d, name);
     if (!f || !name) return f;
-    if (!strcmp(name, "vkCreateBuffer")) return (PFN_vkVoidFunction)&create_buffer;
-    if (!strcmp(name, "vkDestroyBuffer")) return (PFN_vkVoidFunction)&destroy_buffer;
-    if (!strcmp(name, "vkGetBufferDeviceAddress")) return (PFN_vkVoidFunction)&buffer_address;
+    if (!strcmp(name, "vkCreateBuffer")) return real_cb = (PFN_vkCreateBuffer)f, (PFN_vkVoidFunction)&create_buffer;
+    if (!strcmp(name, "vkDestroyBuffer")) return real_db = (PFN_vkDestroyBuffer)f, (PFN_vkVoidFunction)&destroy_buffer;
+    if (!strcmp(name, "vkGetBufferDeviceAddress")) return real_bda = (PFN_vkGetBufferDeviceAddress)f, (PFN_vkVoidFunction)&buffer_address;
     if (!strcmp(name, "vkGetBufferDeviceAddressKHR"))
-        return (PFN_vkVoidFunction)&buffer_address_khr;
-    if (!strcmp(name, "vkUpdateDescriptorSets")) return (PFN_vkVoidFunction)&update_sets;
-    if (!strcmp(name, "vkCmdPushDescriptorSetKHR")) return (PFN_vkVoidFunction)&push_set;
-    if (!strcmp(name, "vkCmdPushDescriptorSet")) return (PFN_vkVoidFunction)&push_set14;
-    if (!strcmp(name, "vkGetDescriptorEXT")) return (PFN_vkVoidFunction)&get_descriptor;
-    if (!strcmp(name, "vkCreateShaderModule")) return (PFN_vkVoidFunction)&create_shader_module;
-    if (!strcmp(name, "vkDestroyShaderModule")) return (PFN_vkVoidFunction)&destroy_shader_module;
+        return real_bda_khr = (PFN_vkGetBufferDeviceAddress)f, (PFN_vkVoidFunction)&buffer_address_khr;
+    if (!strcmp(name, "vkUpdateDescriptorSets")) return real_uds = (PFN_vkUpdateDescriptorSets)f, (PFN_vkVoidFunction)&update_sets;
+    if (!strcmp(name, "vkCmdPushDescriptorSetKHR")) return real_push = (PFN_vkCmdPushDescriptorSetKHR)f, (PFN_vkVoidFunction)&push_set;
+    if (!strcmp(name, "vkCmdPushDescriptorSet")) return real_push14 = (PFN_vkCmdPushDescriptorSetKHR)f, (PFN_vkVoidFunction)&push_set14;
+    if (!strcmp(name, "vkGetDescriptorEXT")) return real_gd = (PFN_vkGetDescriptorEXT)f, (PFN_vkVoidFunction)&get_descriptor;
+    if (!strcmp(name, "vkCreateShaderModule")) return real_csm = (PFN_vkCreateShaderModule)f, (PFN_vkVoidFunction)&create_shader_module;
+    if (!strcmp(name, "vkDestroyShaderModule")) return real_dsm = (PFN_vkDestroyShaderModule)f, (PFN_vkVoidFunction)&destroy_shader_module;
     if (!strcmp(name, "vkCreateComputePipelines"))
-        return (PFN_vkVoidFunction)&create_compute_pipelines;
+        return real_ccp = (PFN_vkCreateComputePipelines)f, (PFN_vkVoidFunction)&create_compute_pipelines;
     if (!strcmp(name, "vkCreateDescriptorSetLayout"))
-        return (PFN_vkVoidFunction)&create_set_layout;
-    if (!strcmp(name, "vkCreatePipelineLayout")) return (PFN_vkVoidFunction)&create_pipeline_layout;
-    if (!strcmp(name, "vkDestroyPipeline")) return (PFN_vkVoidFunction)&destroy_pipeline;
-    if (!strcmp(name, "vkCmdBindPipeline")) return (PFN_vkVoidFunction)&cmd_bind_pipeline;
-    if (!strcmp(name, "vkCmdDispatch")) return (PFN_vkVoidFunction)&cmd_dispatch;
+        return real_cdsl = (PFN_vkCreateDescriptorSetLayout)f, (PFN_vkVoidFunction)&create_set_layout;
+    if (!strcmp(name, "vkCreatePipelineLayout")) return real_cpl = (PFN_vkCreatePipelineLayout)f, (PFN_vkVoidFunction)&create_pipeline_layout;
+    if (!strcmp(name, "vkDestroyPipeline")) return real_dp = (PFN_vkDestroyPipeline)f, (PFN_vkVoidFunction)&destroy_pipeline;
+    if (!strcmp(name, "vkCmdBindPipeline")) return real_bind = (PFN_vkCmdBindPipeline)f, (PFN_vkVoidFunction)&cmd_bind_pipeline;
+    if (!strcmp(name, "vkCmdDispatch")) return real_dispatch = (PFN_vkCmdDispatch)f, (PFN_vkVoidFunction)&cmd_dispatch;
     return f;
 }
-void prepare_device() {   // (initialized before AMD can start any tuning work)
-    real_cb = (PFN_vkCreateBuffer)vkGetDeviceProcAddr(dev.device, "vkCreateBuffer");
-    real_db = (PFN_vkDestroyBuffer)vkGetDeviceProcAddr(dev.device, "vkDestroyBuffer");
-    real_bda = (PFN_vkGetBufferDeviceAddress)vkGetDeviceProcAddr(dev.device, "vkGetBufferDeviceAddress");
-    real_bda_khr = (PFN_vkGetBufferDeviceAddress)vkGetDeviceProcAddr(dev.device, "vkGetBufferDeviceAddressKHR");
-    real_uds = (PFN_vkUpdateDescriptorSets)vkGetDeviceProcAddr(dev.device, "vkUpdateDescriptorSets");
-    real_push = (PFN_vkCmdPushDescriptorSetKHR)vkGetDeviceProcAddr(dev.device, "vkCmdPushDescriptorSetKHR");
-    real_push14 = (PFN_vkCmdPushDescriptorSetKHR)vkGetDeviceProcAddr(dev.device, "vkCmdPushDescriptorSet");
-    real_gd = (PFN_vkGetDescriptorEXT)vkGetDeviceProcAddr(dev.device, "vkGetDescriptorEXT");
-    real_bind = (PFN_vkCmdBindPipeline)vkGetDeviceProcAddr(dev.device, "vkCmdBindPipeline");
-    real_dispatch = (PFN_vkCmdDispatch)vkGetDeviceProcAddr(dev.device, "vkCmdDispatch");
+void prepare_device() {   // (what the hooks call that the library may never ask for)
     real_update = (PFN_vkCmdUpdateBuffer)vkGetDeviceProcAddr(dev.device, "vkCmdUpdateBuffer");
     real_barrier = (PFN_vkCmdPipelineBarrier)vkGetDeviceProcAddr(dev.device, "vkCmdPipelineBarrier");
     real_dp = (PFN_vkDestroyPipeline)vkGetDeviceProcAddr(dev.device, "vkDestroyPipeline");
@@ -1283,7 +1534,7 @@ bool load() {
 
 /// A context for outputs of w x h, any render size up to that (the game's dynamic resolution and the Render resolution row
 /// change it every so often: one context takes them all)
-std::shared_ptr<Context> make_context(uint32_t w, uint32_t h, bool hdr, Fsr4Model want) {
+std::shared_ptr<Context> make_context(uint32_t w, uint32_t h, bool hdr) {
     Library& l = lib();
     auto c = std::make_shared<Context>();
     c->model = want;
@@ -1334,21 +1585,11 @@ std::shared_ptr<Context> make_context(uint32_t w, uint32_t h, bool hdr, Fsr4Mode
     c->upscale.maxUpscaleSize = {w, h};
     c->upscale.fpMessage = &on_message;
     const auto t0 = std::chrono::steady_clock::now();
-    const auto create = [&](ffxContext* out) { return l.create(out, &c->upscale.header, nullptr); };
-    const auto destroy = [&](ffxContext* out) { l.destroy(out, nullptr); };
-    ffxReturnCode_t r = fsr4_models::create_attempt(c->context, (ffxReturnCode_t)FFX_API_RETURN_OK, create, destroy);
-    if ((r != FFX_API_RETURN_OK || !c->context) && effective == FSR4_MODEL_LITE && !g_lite_failed.exchange(true)) {
-        logf("vk: AMD FSR 4: AMD's library refused the Lite model; using Auto");
-        effective = FSR4_MODEL_AUTO;
-        c->effective = effective;
-        tune::suppress(false);
-        fsr4_models::set_model(fsr4_models::SELECT_AUTO);
-        c->tuned = tune::on();
-        r = fsr4_models::create_attempt(c->context, (ffxReturnCode_t)FFX_API_RETURN_OK, create, destroy);
-    }
+    const ffxReturnCode_t r = l.create(&c->context, &c->upscale.header, nullptr);
     const double made_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     if (r != FFX_API_RETURN_OK || !c->context) {
         logf("vk: AMD FSR 4: its upscaler was not made (%d) for %ux%u", (int)r, w, h);
+        c->context = nullptr;
         return nullptr;
     }
     c->width = w, c->height = h, c->hdr = hdr;
@@ -1356,8 +1597,7 @@ std::shared_ptr<Context> make_context(uint32_t w, uint32_t h, bool hdr, Fsr4Mode
     ffxQueryDescUpscaleGetGPUMemoryUsage mem{};
     mem.header.type = FFX_API_QUERY_DESC_TYPE_UPSCALE_GPU_MEMORY_USAGE;
     mem.gpuMemoryUsageUpscaler = &usage;
-    c->memory_known = l.query(&c->context, &mem.header) == FFX_API_RETURN_OK;
-    if (c->memory_known) c->memory = usage.totalUsageInBytes;
+    if (l.query(&c->context, &mem.header) == FFX_API_RETURN_OK) c->memory = usage.totalUsageInBytes;
     ffxQueryGetProviderVersion provider{};
     provider.header.type = FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION;
     const bool known = l.query(&c->context, &provider.header) == FFX_API_RETURN_OK && provider.versionName;
@@ -1369,7 +1609,7 @@ std::shared_ptr<Context> make_context(uint32_t w, uint32_t h, bool hdr, Fsr4Mode
     const std::string memory = c->memory_known ? std::to_string(c->memory >> 20) + " MB" : "unavailable";
     logf("vk: AMD FSR 4: FSR %s made for outputs of %ux%u (frame %llu, %.1f ms of CPU; its own %s)%s",
          known ? provider.versionName : "?", w, h, (unsigned long long)texture_frame_no(), made_ms,
-         memory.c_str(), hdr ? ", HDR colour, linear (the game's native HDR)" : "");
+         (unsigned long long)(c->memory >> 20), hdr ? ", HDR colour, linear (the game's native HDR)" : "");
     return c;
 }
 
@@ -1439,36 +1679,18 @@ void release() {
 int prepare(VkCommandBuffer, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t oh, bool /*native_aa*/,
             uint32_t* in_w, uint32_t* in_h, const char** why) {
     State& s = st();
-    const Fsr4Model want = fsr4_model();
     int made = 1;
     // (the game's native HDR: Context::hdr. What the game presents, not the option and the swapchain: with Native picked and
     // the game's picture not PQ, the scene is LDR. RX_VK_FSR4_HDR=0: the LDR context and the clamped colour with Native too)
     static const bool hdr_allowed = env_switch("RX_VK_FSR4_HDR") != 0;
     const bool hdr = hdr_allowed && present_native_pq.load(std::memory_order_relaxed);
-    if (!s.context || s.context->width != ow || s.context->height != oh || s.context->hdr != hdr ||
-        s.context->model != want) {
+    if (!s.context || s.context->width != ow || s.context->height != oh || s.context->hdr != hdr) {
         if (s.context && s.context->hdr != hdr) logf("vk: AMD FSR 4: made again: the game's native HDR turned %s", hdr ? "on" : "off");
-        const bool compatible = s.context && s.context->width == ow && s.context->height == oh && s.context->hdr == hdr;
-        auto replacement = make_context(ow, oh, hdr, want);
-        if (s.context && replacement && s.context->model != want) {
-            const auto reported = [](const Context& c) {
-                return c.memory_known ? std::to_string(c.memory >> 20) + " MB" : std::string("unavailable");
-            };
-            const std::string before = reported(*s.context), after = reported(*replacement);
-            logf("vk: AMD FSR 4: model switch overlap on frame %llu: previous %s, replacement %s (SDK reported)",
-                 (unsigned long long)texture_frame_no(), before.c_str(), after.c_str());
-        }
-        if (compatible && (!replacement || (want == FSR4_MODEL_LITE && replacement->effective == FSR4_MODEL_AUTO &&
-                                             s.context->effective == FSR4_MODEL_AUTO))) {
-            s.context->model = want;   // (keep the working context without retrying the same change every frame)
-            logf("vk: AMD FSR 4: model change failed; keeping the previous context");
-        } else {
-            release();
-            s.context = std::move(replacement);
-            if (!s.context) return *why = "its upscaler was not made", -1;
-            s.in_w = s.in_h = 0;
-            made = 2;
-        }
+        release();
+        s.context = make_context(ow, oh, hdr);
+        if (!s.context) return *why = "its upscaler was not made", -1;
+        s.in_w = s.in_h = 0;
+        made = 2;
     }
     // (the inputs as large as the largest render size this context has had, never past the output: a fixed share keeps
     // images of its own size, and the game's dynamic resolution only makes them again when it goes past them)
@@ -1479,7 +1701,6 @@ int prepare(VkCommandBuffer, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t oh,
 
 bool evaluate(VkCommandBuffer cmd, const TemporalFrame& f) {
     State& s = st();
-    s.retry_evaluation = false;
     Library& l = lib();
 #ifndef _WIN32
     TemporalImage exposure{};
@@ -1525,7 +1746,7 @@ bool evaluate(VkCommandBuffer cmd, const TemporalFrame& f) {
         GprofSpan timed(cmd, "fsr4 ffxDispatch (AMD's passes)");   // (RX_VK_PASS_TIMING=1: AMD's own GPU time, named)
         ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (ffxDispatch records into cmd itself: what this thread recorded through vk_work.h reaches cmd first)
         r = l.dispatch(&s.context->context, &d.header);
-        note_other_work();   // (AMD's dispatches: full_barrier must not take the next barrier for a repeat of the one before them)
+        note_work();   // (AMD's dispatches: full_barrier must not take the next barrier for a repeat of the one before them)
     }
 
     const VkImageMemoryBarrier2 out[4] = {barrier(f.color.image, VK_ACCESS_2_SHADER_READ_BIT, any, R, G),
@@ -1535,11 +1756,6 @@ bool evaluate(VkCommandBuffer cmd, const TemporalFrame& f) {
     barriers(cmd, out, 4);
     if (r != FFX_API_RETURN_OK) {
         logf("vk: AMD FSR 4: its dispatch failed (%d)", (int)r);
-        if (s.context->effective == FSR4_MODEL_LITE && !g_lite_failed.exchange(true)) {
-            logf("vk: AMD FSR 4: the Lite model's dispatch failed; using Auto");
-            release();   // (the next prepare makes an Auto context; the saved value stays Lite)
-            s.retry_evaluation = true;
-        }
         return false;
     }
     // (the first evaluation, and the first resets: a camera cut each)
@@ -1560,79 +1776,7 @@ bool hdr() {
     return s.context && s.context->hdr;
 }
 
-// Preparation runs before the game has a scene, so give the SDK cleared inputs in the usual formats.
-struct PrepareFrame {
-    VkCommandPool pool = VK_NULL_HANDLE;
-    VmaAllocation allocations[4]{};
-    TemporalFrame frame;
-
-    ~PrepareFrame() {
-        if (pool) vkDestroyCommandPool(dev.device, pool, nullptr);
-        const TemporalImage* images[] = {&frame.color, &frame.depth, &frame.motion, &frame.output};
-        for (size_t i = 0; i < std::size(images); i++)
-            if (images[i]->image) destroy_image(images[i]->image, allocations[i]);
-    }
-
-    bool record(VkCommandBuffer cmd, uint32_t ow, uint32_t oh) {
-        TemporalImage* images[] = {&frame.color, &frame.depth, &frame.motion, &frame.output};
-        constexpr VkFormat formats[] = {VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R32_SFLOAT,
-                                        VK_FORMAT_R16G16_SFLOAT, VK_FORMAT_R16G16B16A16_SFLOAT};
-        for (size_t i = 0; i < std::size(images); i++) {
-            TemporalImage& im = *images[i];
-            const bool output = i == 3;
-            VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-            ci.imageType = VK_IMAGE_TYPE_2D, ci.format = formats[i];
-            ci.extent = {output ? ow : frame.render_w, output ? oh : frame.render_h, 1};
-            ci.mipLevels = ci.arrayLayers = 1;
-            ci.samples = VK_SAMPLE_COUNT_1_BIT;
-            ci.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-            if (output) ci.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
-            if (!create_image(ci, im.image, allocations[i])) return false;
-            im.format = ci.format, im.width = ci.extent.width, im.height = ci.extent.height;
-            const auto to_clear = barrier(im.image, 0, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                                          VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
-            barriers(cmd, &to_clear, 1);
-            const VkClearColorValue clear{{i == 1 ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f}};
-            const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-            vkCmdClearColorImage(cmd, im.image, VK_IMAGE_LAYOUT_GENERAL, &clear, 1, &range);
-        }
-        return true;
-    }
-};
-
-bool prepare_result(VkResult result) {
-    if (result == VK_ERROR_DEVICE_LOST) device_lost("FSR 4 preparation");
-    return result == VK_SUCCESS;
-}
-
-bool prepare_frame(uint32_t ow, uint32_t oh) {
-    PrepareFrame work;
-    const int scale = temporal_mode() == upscaler_rows::FSR4_AA ? 10000 : resolution_scale();
-    game_size(scale > 0 ? scale / 10000.0f : 2.0f / 3.0f, work.frame.render_w, work.frame.render_h);
-    work.frame.reset = true;
-    VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
-    pi.queueFamilyIndex = dev.queue_family;
-    if (!prepare_result(vkCreateCommandPool(dev.device, &pi, nullptr, &work.pool))) return false;
-    VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-    ai.commandPool = work.pool, ai.commandBufferCount = 1;
-    VkCommandBuffer cmd = VK_NULL_HANDLE;
-    if (!prepare_result(vkAllocateCommandBuffers(dev.device, &ai, &cmd))) return false;
-    VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    if (!prepare_result(vkBeginCommandBuffer(cmd, &bi)) || !work.record(cmd, ow, oh) ||
-        !evaluate(cmd, work.frame) || !prepare_result(vkEndCommandBuffer(cmd))) return false;
-    VkCommandBufferSubmitInfo cb{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
-    cb.commandBuffer = cmd;
-    VkSubmitInfo2 si{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
-    si.commandBufferInfoCount = 1, si.pCommandBufferInfos = &cb;
-    if (!prepare_result(vkQueueSubmit2(dev.queue, 1, &si, VK_NULL_HANDLE))) return false;
-    // Without completion, neither the command pool nor the SDK context can be freed.
-    if (vkQueueWaitIdle(dev.queue) != VK_SUCCESS) device_lost("FSR 4 preparation queue did not complete");
-    return true;
-}
-
-bool retry_evaluation() { return st().retry_evaluation; }
-const TemporalEngine kEngine{"AMD FSR 4", "FSR", start, prepare, evaluate, release, memory, hdr, false, false, retry_evaluation};
+const TemporalEngine kEngine{"AMD FSR 4", "FSR", start, prepare, evaluate, release, memory, hdr};
 
 }  // namespace
 
@@ -1642,36 +1786,6 @@ const TemporalEngine* fsr4_engine() { return &kEngine; }
 void fsr4_probe() {
     if (fsr4_why() != FSR_OK || g_why.load(std::memory_order_relaxed) >= 0 || !dev.device) return;
     load();
-}
-
-void fsr4_prepare_shaders() {
-    if (!load() || !tune::on()) return;
-    const auto [width, height] = shown_output();
-    if (!width || !height) return;
-    // Native HDR can still present SDR scenes. Warm both SDK contexts when that mode is selected.
-    const bool native_hdr = opts.hdr == 2 && env_switch("RX_VK_FSR4_HDR") != 0;
-    for (int mode = 0; mode <= (int)native_hdr; mode++) {
-        prepare_compiled();
-        const char* label = mode ? "Native HDR" : "SDR";
-        logf("vk: AMD FSR 4: preparing %s pipelines before gameplay (%ux%u)", label, width, height);
-        State& s = st();
-        // (the model the player picked, as prepare asks for each frame: its pipelines are the ones the game will use)
-        s.context = make_context(width, height, mode != 0, fsr4_model());
-        const bool ok = s.context && prepare_frame(width, height);
-        // The preparation process is about to exit. Let the existing workers finish and save their variants first.
-        auto& jobs = tune::jobs();
-        {
-            std::unique_lock lk(jobs.mu);
-            jobs.cv.wait(lk, [&jobs] { return jobs.running == 0; });
-        }
-        const int optimized = tune::better_count.load();
-        s.context.reset();
-        const bool saved = tune::save_own_cache();
-        if (ok && saved)
-            logf("vk: AMD FSR 4: %s pipeline preparation finished (%d optimized layers ready)", label, optimized);
-        else
-            logf("vk: AMD FSR 4: %s pipeline preparation could not %s", label, ok ? "save the cache" : "run the warm-up frame");
-    }
 }
 
 void fsr4_close() { tune::close(); }
@@ -1692,10 +1806,10 @@ bool fsr4_wants_descriptor_buffer() {
 bool fsr4_built() { return false; }
 const TemporalEngine* fsr4_engine() { return nullptr; }
 void fsr4_probe() {}
-void fsr4_prepare_shaders() {}
 void fsr4_close() {}
 bool fsr4_wants_descriptor_buffer() { return false; }
 
 #endif
 
 }  // namespace mkwvk
+#endif

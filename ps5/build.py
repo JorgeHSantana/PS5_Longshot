@@ -48,7 +48,6 @@ OUT = os.path.join(ROOT, "work", "ps5")
 HOST, POSIX, PS5 = (os.path.join(ROOT, "host", d) for d in ("", "posix", "ps5"))
 VK = os.path.join(ROOT, "gpu", "vk")
 OPUS = os.path.join(ROOT, "third_party", "opus")
-LSFG = os.path.join(ROOT, "third_party", "lsfg")
 # PS5_MihawkGen (github.com/mihawk-99/PS5_MihawkGen, GPL-3.0-or-later), checked out beside this repository: its generator
 # (framegen/src) is compiled in and its trained network goes beside the game, as PS5_RetroArch's build has them. Absent:
 # the renderer's own frame interpolation.
@@ -229,11 +228,11 @@ def jobs_for(gen_dir):
     lib_digest = tree_digest(os.path.join(VK, "eden"), os.path.join(VK, "sirit"), os.path.join(VK, "compat"))
     vk_digest = tree_digest(VK, os.path.join(ROOT, "gpu", "compat"), os.path.join(ROOT, "gpu", "render"), POSIX, PS5,
                             os.path.join(ROOT, "gpu", "third_party", "suyu", "video_core", "textures"))
+    # (switches.def is compiled into the switch table: without it in the key a new switch's row was left out of the build,
+    # "is set, and is not a switch of this build")
+    vk_digest += tree_digest(VK, ext=(".def",))
     # Dear ImGui (the menu and the overlays: vk_imgui.cpp, vk_menu.cpp), as nx2/build.py compiles it; the game's font files
     # are zstd frames, read with the console's zstd (ps5/tools/build-zstd.sh), not third_party/zstd's second copy
-    # (Lossless Scaling's frame generation: gpu/vk/lsfg's three changed files before third_party/lsfg's, the same names)
-    lsfg_fl = ["-DLONGSHOT_LSFG", "-I" + os.path.join(VK, "lsfg"), "-I" + LSFG]
-    lsfg_digest = tree_digest(LSFG)
     imgui = os.path.join(ROOT, "third_party", "imgui")
     imgui_fl = ["-I" + imgui, "-I" + os.path.join(DEPS, "zstd", "include"), "-DIMGUI_IMPL_VULKAN_NO_PROTOTYPES",
                 "-DIMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS", "-DIMGUI_DISABLE_WIN32_FUNCTIONS", "-DIMGUI_DISABLE_DEMO_WINDOWS",
@@ -259,18 +258,21 @@ def jobs_for(gen_dir):
             (lsfg_fl if os.path.basename(s) == "vk_framegen.cpp" else []) + \
             (imgui_fl if os.path.basename(s) in IMGUI_USERS else []) + \
             (["-frtti"] if uses_rtti(s) else []) + \
+            (["-I" + os.path.join(VK, "fsr4")] if os.path.basename(s) == "vk_fsr4.cpp" else []) + \
             (["-DHOOKSHOT_MIHAWKGEN", "-I" + os.path.join(MIHAWKGEN, "framegen", "include")]
              if HAS_MIHAWKGEN and os.path.basename(s) == "vk_framegen.cpp" else [])
         out.append((s, os.path.join(OUT, "obj", "vk_" + rel + ".o"), fl,
                     lib_digest if lib else vk_digest + (imgui_digest if os.path.basename(s) in IMGUI_USERS else "") +
                     (logo_digest if os.path.basename(s) == "vk_imgui.cpp" else "")))
-    # (Lossless Scaling's frame generation from the player's own Lossless.dll: third_party/lsfg, PS5SX2's port as it is, and
-    # gpu/vk/lsfg, its three files changed for Longshot, found first: their names are the same)
-    for lsfg_dir in (os.path.join(VK, "lsfg"), LSFG):
-        for f in sorted(os.listdir(lsfg_dir)):
-            if f.endswith(".cpp"):
-                out.append((os.path.join(lsfg_dir, f), os.path.join(OUT, "obj", "lsfg_" + f[:-4] + ".o"),
-                            vfl + lsfg_fl, vk_digest + lsfg_digest))
+    # (Lossless Scaling's frame generation from the player's own Lossless.dll: gpu/vk/lsfg, PS5SX2's port; RX_VK_LSFG=1)
+    lsfg_dir = os.path.join(VK, "lsfg")
+    for f in sorted(os.listdir(lsfg_dir)):
+        if f.endswith(".cpp"):
+            out.append((os.path.join(lsfg_dir, f), os.path.join(OUT, "obj", "lsfg_" + f[:-4] + ".o"),
+                        vfl + ["-DLONGSHOT_LSFG"], vk_digest))
+    # Native Vulkan AMD FSR 4.1.2 static compute-replay backend (gpu/vk/fsr4/fsr411.cpp, GPL-2.0-or-later)
+    out.append((os.path.join(VK, "fsr4", "fsr411.cpp"), os.path.join(OUT, "obj", "fsr4_fsr411.o"),
+                vfl + ["-include", os.path.join(VK, "vk_loader.h"), "-I" + os.path.join(VK, "fsr4")], vk_digest))
     if HAS_MIHAWKGEN:   # (its Vulkan calls through the back end's loaded pointers: vk_loader.h, as every unit of gpu/vk)
         mfl = vfl + ["-include", os.path.join(VK, "vk_loader.h"), "-I" + os.path.join(MIHAWKGEN, "framegen", "include"),
                      "-I" + os.path.join(MIHAWKGEN, "framegen", "src")]
@@ -298,7 +300,8 @@ def compile_one(job):
     r = subprocess.run(cc_wrapper(cxx) + flags + ["-c", src, "-o", obj], capture_output=True, text=True,
                        env=dict(os.environ, PS5_PAYLOAD_SDK=SDK, PS5_CLANG=os.environ.get("PS5_CLANG") or shutil.which("clang")))
     if r.returncode:
-        return src, (r.stdout + r.stderr)[-4000:], time.time() - t
+        # (a compiler the system killed, for want of memory, says nothing: without the exit code the empty text read as success)
+        return src, (r.stdout + r.stderr)[-4000:] or "the compiler ended with %d and no message" % r.returncode, time.time() - t
     with open(stamp, "w") as f:
         f.write(key)
     return src, None, time.time() - t

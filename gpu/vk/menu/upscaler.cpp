@@ -17,6 +17,9 @@
 #include "vk_fsr4.h"       // (fsr4_why, fsr4_built)
 #include "vk_internal.h"   // (device_vram_bytes)
 #include "vk_xess.h"       // (xess_why, xess_built)
+#ifdef __PROSPERO__
+#include "res_press.h"     // (PS5: the Render resolution by the memory left)
+#endif
 #endif
 
 #include <algorithm>
@@ -39,7 +42,13 @@ const char* tx_upscaler(int) {
     static const char* t[ur::kUpscalers] = {"Game's own", "NVIDIA DLSS", "NVIDIA DLAA", "AMD FSR 3.1", "AMD FSR 4",
                                             "AMD FSR 4 Native AA", "Off (no upscaling)", "Intel XeSS", "Intel XeSS Native AA"};
     // (by engine: DLAA and FSR 4's and XeSS's native AA are the Render resolution row's Native, upscaler_rows.h engine)
-    // (the value chosen while it waits for the restart, under Streamline: upscaler_row)
+#ifdef __PROSPERO__   // (the console's Auto, upscale_gov.h: the engine the load has it at)
+    if (opts.upscaler_auto) {
+        static char b[64];
+        snprintf(b, sizeof b, "Auto: %s", t[std::clamp(ur::engine(upscaler_row()), 0, ur::kUpscalers - 1)]);
+        return b;
+    }
+#endif
     return t[std::clamp(ur::engine(upscaler_row()), 0, ur::kUpscalers - 1)];
 }
 const char* tx_resolution(int v) {
@@ -62,6 +71,13 @@ const char* tx_resolution(int v) {
         snprintf(b, sizeof b, "%s %d%% (%ux%u)", mode, ur::percent(v), w, h);
         return b;
     }
+#ifdef __PROSPERO__
+    // (the row keeps the player's choice; this says what memory holds the 3D at meanwhile)
+    if (const int held = res_press::percent_at(ur::percent(v), menu_res_press_level()); held < ur::percent(v)) {
+        snprintf(b, sizeof b, "%d%% (%ux%u); memory is short: %d%% for now", ur::percent(v), w, h, held);
+        return b;
+    }
+#endif
     snprintf(b, sizeof b, "%d%% (%ux%u)", ur::percent(v), w, h);
     return b;
 }

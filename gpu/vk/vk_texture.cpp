@@ -38,6 +38,8 @@
 #include <vector>
 
 #include "vk_texture.h"
+#include "tex_press.h"
+#include "mem_first.h"
 #include "vk_new.h"
 #ifdef TRACY_ENABLE
 #include "../../host/hos_tracy.h"   // (LONGSHOT_TRACY: the profiler's zones; nothing in any other build)
@@ -74,6 +76,10 @@
 #include "wrote_regions.h"
 #include "keep_rendered.h"
 #include "guest_holes.h"
+#ifdef __PROSPERO__
+extern "C" int hos_ps5_unit_backed(uintptr_t addr);              // (host/ps5/win32_ps5.c: the unit holds memory)
+extern "C" int hos_ps5_in_window(uintptr_t lo, uintptr_t hi);    // (the range is in the window backed at first touch)
+#endif
 #include "target_overlap.h"
 #include "target_pool.h"
 #include "page_marks.h"   // (vw_ever: invalidate_quick)
@@ -101,6 +107,68 @@ uint64_t ps5_tex_reserve() {   // (vk_vma.cpp asks too)
     return v;
 }
 static std::atomic<uint64_t> ps5_pressed_n{0}, ps5_restored_n{0};
+// (tex_press.h) The line of the textures' steps: the reserve, or RX_VK_TEX_PRESS_ROOM_MB=<n> for a test. And the memory
+// the steps go by: what is free, or with RX_VK_TEX_PRESS_CYCLE=<seconds> a round of all the steps by the clock (own size,
+// 512, 256, 128 and back up), to see the textures shrink and come back on a console with memory to spare
+static uint64_t ps5_press_line() {
+    // (RX_VK_TEX_PRESS_ROOM_MB is the line itself, for a test; without it the reserve, or half of it when frame generation
+    // is the one to give way first: the menu's row, read each time)
+    static const uint64_t set = getenv("RX_VK_TEX_PRESS_ROOM_MB") ? (uint64_t)atoll(getenv("RX_VK_TEX_PRESS_ROOM_MB")) << 20 : 0;
+    static const uint64_t reserve = ps5_tex_reserve();
+    return set ? set : mem_first::tex_line(opts.memory_first, reserve);
+}
+static uint64_t ps5_press_room() {
+    static const int cycle = getenv("RX_VK_TEX_PRESS_CYCLE") ? std::max(1, atoi(getenv("RX_VK_TEX_PRESS_CYCLE"))) : 0;
+    if (!cycle) return hos_ps5_direct_room();
+    static const auto t0 = std::chrono::steady_clock::now();
+    static const unsigned eighths[] = {24, 14, 10, 6, 10, 14};   // (of the line: own size, 512, 256, 128, 256, 512)
+    const auto s = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - t0).count();
+    return ps5_press_line() / 8 * eighths[(s / cycle) % 6];
+}
+// (tex_press.h Gov, RX_VK_TEX_GOV=1) the governor's state: the memory free is read at most every 100 ms and its fall is
+// taken over the last second (ten readings back)
+static bool ps5_gov_on() {
+    static const bool on = getenv("RX_VK_TEX_GOV") && atoi(getenv("RX_VK_TEX_GOV")) > 0;
+    return on;
+}
+static std::atomic<uint32_t> ps5_gov_level{0};
+static uint32_t ps5_gov_cap() {
+    static std::mutex mu;
+    static tex_press::Gov g;
+    static uint64_t rooms[10];        // (the last ten readings and their times: a ring)
+    static long long times[10];
+    static unsigned ring_n = 0;
+    static long long at_ms = 0;
+    static const tex_press::Lines lines = [] {
+        const char *lo = getenv("RX_VK_TEX_GOV_LOW_MB"), *hi = getenv("RX_VK_TEX_GOV_HIGH_MB"), *fl = getenv("HOS_PS5_MEM_FLOOR_MB");
+        tex_press::Lines l{(uint64_t)(lo ? atoll(lo) : 700) << 20, (uint64_t)(hi ? atoll(hi) : 1000) << 20, (uint64_t)(fl && *fl ? atoll(fl) : 192) << 20};
+        if (l.high < l.low) l.high = l.low;
+        logf("vk: textures' governor (RX_VK_TEX_GOV): own size above %llu MiB free, back up from %llu, the floor at %llu",
+             (unsigned long long)(l.low >> 20), (unsigned long long)(l.high >> 20), (unsigned long long)(l.floor >> 20));
+        return l;
+    }();
+    const long long now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    std::lock_guard<std::mutex> lk(mu);
+    if (at_ms && now - at_ms < 100) return tex_press::cap_of(g.level);
+    const uint64_t room = hos_ps5_direct_room();
+    long long fall = 0;
+    if (ring_n >= 10) {   // (against the reading ten back: about a second ago)
+        const unsigned old = ring_n % 10;
+        if (now > times[old]) fall = (long long)(((double)rooms[old] - (double)room) * 1000.0 / (double)(now - times[old]));
+    }
+    rooms[ring_n % 10] = room, times[ring_n % 10] = now, ring_n++, at_ms = now;
+    const tex_press::Gov was = g;
+    g = tex_press::step(g, room, fall, now, lines);
+    if (g.level != was.level) {
+        static uint64_t changes;
+        if (++changes <= 40 || changes % 50 == 0)
+            logf("vk: textures' governor: %u texels at most now (was %u): %llu MiB free, falling %lld MiB/s (%llu changes)",
+                 tex_press::cap_of(g.level), tex_press::cap_of(was.level), (unsigned long long)(room >> 20), fall / (1 << 20),
+                 (unsigned long long)changes);
+        ps5_gov_level = g.level;
+    }
+    return tex_press::cap_of(g.level);
+}
 #endif
 namespace {
 
@@ -2322,6 +2390,20 @@ bool upload_all_zero(Texture& tex, uint64_t total, const Ranges* dirty, bool wid
         holes_used = memfd >= 0 && in_window && guest_holes::fd_data_extents(memfd, (uint64_t)(p - base), total, scan);
         if (!holes_used) scan.assign(1, {0, total});
     }
+#elif defined(__PROSPERO__)
+    {   // (PS5: a 64 KiB unit of the guest window nothing touched has no memory, and is backed at its first touch
+        // (host/ps5/win32_ps5.c). This read was that touch: the shadow map's 288 MB, never written, became the game's
+        // memory at every load, on a console whose direct memory is one pool for the game, the GPU and the heap)
+        const uint64_t a = (uint64_t)(uintptr_t)p;
+        if (hos_ps5_in_window((uintptr_t)a, (uintptr_t)(a + total))) {
+            const auto backed = [](uint64_t at) { return hos_ps5_unit_backed((uintptr_t)at) != 0; };
+            holes_used = guest_holes::data_extents(
+                [&](uint64_t pos, bool data) { return guest_holes::unit_seek(backed, a, total, 0x10000, pos, data); }, 0, total,
+                scan);
+            if (!holes_used) scan.clear();
+        }
+        if (!holes_used) scan.assign(1, {0, total});
+    }
 #else
     scan.assign(1, {0, total});
 #endif
@@ -3016,15 +3098,19 @@ Texture* create(const Key& key, const nvn_tex* t, VkFormat vf, bool astc, int bw
             x.skip++;
 #ifdef __PROSPERO__
         if (astc && !x.sparse) {   // (memory short: small for now, ps5_tex_reserve)
-            const uint64_t room = hos_ps5_direct_room(), reserve = ps5_tex_reserve();
-            const uint32_t cap = room < reserve / 2 ? 32 : 128;
-            while (room < reserve && x.skip + 1 < x.levels && (std::max(x.width, x.height) >> x.skip) > cap) x.skip++, x.pressed = true;
+            const uint64_t room = ps5_press_room(), reserve = ps5_press_line();
+            // (in steps, from two reserves down, or the governor's: tex_press.h)
+            const uint32_t cap = ps5_gov_on() ? ps5_gov_cap() : tex_press::cap(room, reserve);
+            while (cap && x.skip + 1 < x.levels && (std::max(x.width, x.height) >> x.skip) > cap) x.skip++, x.pressed = true;
             if (x.pressed) {
+                x.pressed_cap = (uint16_t)cap;
                 const uint64_t n = ++ps5_pressed_n;
-                if (n <= 5 || n % 200 == 0)
+                static uint32_t cap_was = 0;
+                if (n <= 5 || n % 200 == 0 || cap != cap_was)
                     logf("vk: memory short (%llu MB free, %llu kept for the game): ASTC textures made at %u texels at most for now "
-                         "(%llu so far, %llu made again at their own size)", (unsigned long long)(room >> 20),
+                         "(%llu so far, %llu made again larger)", (unsigned long long)(room >> 20),
                          (unsigned long long)(reserve >> 20), cap, (unsigned long long)n, (unsigned long long)ps5_restored_n.load());
+                cap_was = cap;
             }
         }
 #endif
@@ -6735,17 +6821,40 @@ void texture_frame(uint64_t completed) {
         }
     }
 #ifdef __PROSPERO__
-    // (PS5) the textures made small while memory was short, made again at their own size while more than the reserve and a
-    // quarter is free (ps5_tex_reserve): the most recently used first, two every ten presents. Not one the game has finalized
-    // (its memory may hold something else by now), one the GPU wrote, or one recorded work may still read
-    if (hos_ps5_direct_room() > ps5_tex_reserve() / 4 * 5) {
+    // (PS5) the textures made small while memory was short, made again larger once the cap for the memory left is above the
+    // one they were made under (tex_press.h: a step at a time, a quarter of the reserve past each line): the most recently
+    // used first, six a pass. Not one the game has finalized (its memory may hold something else by now), one the GPU
+    // wrote, or one recorded work may still read
+    if (const uint32_t back = ps5_gov_on() ? ps5_gov_cap() : tex_press::cap_back(ps5_press_room(), ps5_press_line()); back != 32 && back != 128) {
         int n = 0;
-        for (auto it = order.rbegin(); it != order.rend() && n < 2; ++it) {
+        for (auto it = order.rbegin(); it != order.rend() && n < 6; ++it) {
             Texture* tex = it->second;
-            if (!tex->pressed || tex->gpu_written || tex->released || tex->last_value > completed) continue;
+            if (!tex->pressed || !tex_press::larger(back, tex->pressed_cap)) continue;
+            if (tex->gpu_written || tex->released || tex->last_value > completed) continue;
             if (std::any_of(evict.begin(), evict.end(), [&](const Evict& e) { return e.tex == tex; })) continue;
             evict.push_back({tex, false, false, false});
             n++, ps5_restored_n++;
+        }
+    }
+    // (the governor at 128 or 32 and memory under its line: the decoded ASTC textures larger than that, the most recently
+    // used first, twelve a pass, are made again under the cap at their next use: what the arrival's own textures took comes
+    // back while the game's pages still find room. Not on the forecast alone: that holds the new ones only. The same ones
+    // are left alone as above)
+    if (ps5_gov_on()) {
+        static const uint64_t low = (uint64_t)(getenv("RX_VK_TEX_GOV_LOW_MB") ? atoll(getenv("RX_VK_TEX_GOV_LOW_MB")) : 700) << 20;
+        if (const uint32_t cap = ps5_gov_cap(); (cap == 128 || cap == 32) && hos_ps5_direct_room() < low) {
+            static std::atomic<uint64_t> shrunk{0};
+            int n = 0;
+            for (auto it = order.rbegin(); it != order.rend() && n < 12; ++it) {
+                Texture* tex = it->second;
+                if (!tex->astc || tex->sparse || !tex_press::smaller(cap, tex->pressed ? tex->pressed_cap : 0, tex->bytes, tex->layers * tex->depth)) continue;
+                if (tex->gpu_written || tex->released || tex->last_value > completed) continue;
+                if (std::any_of(evict.begin(), evict.end(), [&](const Evict& e) { return e.tex == tex; })) continue;
+                evict.push_back({tex, false, false, false});
+                n++;
+                if (const uint64_t s = ++shrunk; s == 1 || s % 200 == 0)
+                    logf("vk: textures' governor: %llu textures larger than %u texels let go to be made again under it", (unsigned long long)s, cap);
+            }
         }
     }
 #endif

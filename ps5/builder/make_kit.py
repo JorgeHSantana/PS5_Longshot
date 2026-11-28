@@ -69,15 +69,17 @@ def main():
 
     # ---- libraries ----
     vulkan, sdk = os.path.abspath(b.VULKAN), os.path.abspath(b.SDK)
-    # (the CRT and the stubs that name AGC's imports, as ps5/tools/link.sh makes them)
+    # (the CRT and the stubs that name AGC's imports and the microphone's libSceAudioIn's, as ps5/tools/link.sh makes them)
     cc = lambda *args: subprocess.run(["sh", os.path.join(vulkan, "tooling", "prospero-clang18")] + list(args), check=True,
                                       env=dict(os.environ, PS5_PAYLOAD_SDK=sdk, PS5_CLANG=os.environ.get("PS5_CLANG") or shutil.which("clang")))
     cc("-std=c++20", "-O2", "-fno-exceptions", "-fno-rtti", "-c", os.path.join(vulkan, "tooling", "native", "app_crt.cpp"),
        "-o", os.path.join(kit, "obj", "app_crt.o"))
     os.makedirs(os.path.join(kit, "lib", "stubs"))
-    for lib, src in (("libSceAgc", "agc_canary_link_stub.c"), ("libSceAgcDriver", "agc_driver_canary_link_stub.c")):
+    for lib, src in (("libSceAgc", os.path.join(vulkan, "vendor", "ps5", "sdk", "stubs", "agc_canary_link_stub.c")),
+                     ("libSceAgcDriver", os.path.join(vulkan, "vendor", "ps5", "sdk", "stubs", "agc_driver_canary_link_stub.c")),
+                     ("libSceAudioIn", os.path.join(ROOT, "ps5", "stubs", "audio_in_link_stub.c"))):
         o = os.path.join(kit, "lib", "stubs", lib + "_stub.o")
-        cc("-std=c11", "-O2", "-fPIC", "-c", os.path.join(vulkan, "vendor", "ps5", "sdk", "stubs", src), "-o", o)
+        cc("-std=c11", "-O2", "-fPIC", "-c", src, "-o", o)
         subprocess.run([os.path.join(sdk, "bin", "prospero-lld"), "--shared", "-soname", lib + ".prx", "-o",
                         os.path.join(kit, "lib", "stubs", lib + ".so"), o], check=True)
         os.remove(o)
@@ -139,7 +141,7 @@ printf '%s\0' "${radv_link_inputs[@]}"
     exported = set()
     libs = sorted(f for f in os.listdir(os.path.join(sdk, "target", "lib")) if f.endswith(".so"))
     for lib in [os.path.join(sdk, "target", "lib", f) for f in libs if f not in ("libkernel_sys.so", "libScePosixForWebKit.so")] + \
-            [os.path.join(kit, "lib", "stubs", n) for n in ("libSceAgc.so", "libSceAgcDriver.so")]:
+            [os.path.join(kit, "lib", "stubs", n) for n in ("libSceAgc.so", "libSceAgcDriver.so", "libSceAudioIn.so")]:
         out = subprocess.run([os.path.join(sdk, "bin", "llvm-nm"), "-D", "--defined-only", lib], capture_output=True, text=True).stdout
         exported.update(l.split()[-1] for l in out.splitlines() if l.strip())
     with open(os.path.join(kit, "link", "exported.txt"), "w") as f:
@@ -210,7 +212,6 @@ Built from PS5_Longshot %s. No part of it comes from a game.
 | obj/host_*, obj/vk_* | Longshot's runtime and Vulkan back end (MagicBeanDev/Longshot, with PS5_Hookshot's port), Eden's shader recompiler, sirit, suyu's texture decoders, Dear ImGui | GPL-3.0 (Dear ImGui: MIT) |
 | obj/opus_* | libopus 1.5.2 | BSD-3-Clause |
 | obj/mihawkgen_*, title/framegen | PS5_MihawkGen %s | GPL-3.0-or-later |
-| obj/lsfg_* | Lossless Scaling's frame generation on Vulkan (third_party/lsfg and gpu/vk/lsfg: PS5SX2's port of the Eden emulator's lsfg-vk); its shaders are read from the player's own Lossless.dll, not shipped | GPL-3.0-or-later |
 | lib/libvulkan_radeon.ps5.a | Mesa's RADV built by PS5_Vulkan %s from PS5_Mesa | MIT |
 | lib/libav*.a, libswscale.a | FFmpeg | LGPL-2.1-or-later |
 | lib/libdav1d.a | dav1d | BSD-2-Clause |

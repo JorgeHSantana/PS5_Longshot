@@ -43,12 +43,13 @@ Upstream's Linux build is the base: `host/` with `host/posix`'s Win32 calls, and
 
 | Linux build | PS5 | File |
 | --- | --- | --- |
-| SDL3 or SDL2 (window, controllers, sound, microphones) | VK_KHR_display, the DualSense through scePad, sceAudioOut; no microphone | `host/ps5/hos_sdl_ps5.c`, `host/ps5/platform.c` (PS5_VulkanTemplate's) |
+| SDL3 or SDL2 (window, controllers, sound, microphones) | VK_KHR_display, the DualSense through scePad, sceAudioOut; the DualSense's microphone through sceAudioIn with `HOS_PS5_MIC=1` (below) | `host/ps5/hos_sdl_ps5.c`, `host/ps5/platform.c` (PS5_VulkanTemplate's), `host/ps5/ps5_mic.h` |
 | The guest window at 16 TiB, all of it readable, pages made on first touch | at 64 GiB, 64 GiB of it, reserved and committed in 64 KiB units of direct memory, as on Windows; large commits backed on first touch | `host/ps5/win32_ps5.c`, `host/hos.h`, `host/hos_main.c` |
 | `hookshot_vk.so` and `libvulkan.so.1` loaded at run time | linked in; `dlopen`/`dlsym` answer from a table | `host/ps5/win32_ps5.c` |
 | Thread and fiber stacks from mmap | reserved in full, 256 KiB backed and grown on fault, freed once the thread has ended; at most 16 MiB (`HOS_PS5_STACK_MB`) | `host/ps5/win32_ps5.c` |
 | futex, gettid, /proc, /sys | `_umtx_op`, `pthread_getthreadid_np`, the console's known layout | `host/posix/win32_posix.c` |
 | `_exit` | the shell's exit (`sceSystemServiceLoadExec("exit")`) | `host/ps5/win32_ps5.c` |
+| A new install's Output resolution is 2560x1440 (or the screen's where smaller) | the same; on a PS5 Pro with a 3840x2160 screen, 3200x1800, and Auto's Render resolution is Auto (dynamic): the frame rate of 3840x2160 with about 1 GiB more memory free | `host/hos_wide_size.h`, `gpu/vk/auto_settings.h` |
 
 **Why the window moved.** The console grants no address space at or above 1 TiB, RADV keeps [8, 12) GiB for its
 32-bit window and [256, 512) GiB for device memory, and the platform's heap reserves 16 GiB at 128 GiB. At 64 GiB with
@@ -85,7 +86,9 @@ together.
       10 s for some to come back. A save that holds 8.3 GB of game pages in the town now leaves it for Hyrule Field,
       and ran out there a minute later with 9.2 GB of game pages (before the images' own memory). `HOS_PS5_ZERO_SCAN=1`
       counts the game's backed 64 KiB units that hold only zeros: ~800 MiB of 7.5 GB in the town, 430 MiB of them
-      backed for the GPU's imports before the game wrote them. The mesh shaders' scratch ring is 128 MiB, where
+      backed for the GPU's imports before the game wrote them. So game memory is imported by 4 MB chunks here, not
+      16 (`RX_VK_IMPORT_CHUNK_MB`, and `RX_VK_IMPORT_SPAN_MB` 16, not 64): about 190 MiB more free at the end of a
+      walk in the town on a PS5 Pro. The mesh shaders' scratch ring is 128 MiB, where
       it was 320 (PS5_Mesa 0f86253: an entry of 64 KiB, the game's shaders keeping 20 KiB at most). Still open: the
       same save, left once the town has wholly loaded, ran out at the loading screen with 9.2 GB of game pages (before
       the smaller ring); the heap's 850 MiB in use, and textures other than ASTC are not yet made smaller for it
@@ -124,34 +127,6 @@ another place), `ps5/build.py` compiles its generator into the renderer and puts
 `RX_VK_MIHAWKGEN=0` or without the checkout, the renderer's own interpolation does. FSR 3.1's frame generation is off on the
 console (`RX_VK_FSR_FG=0`). PS5_MihawkGen is GPL-3.0-or-later, as this repository is.
 
-The menu's Frame generation by row chooses who makes the frames on the console: the renderer's own interpolation
-(Built-in FG) or PS5_MihawkGen's network (MihawkGen, the default). The network is loaded only where the row names it, so
-the renderer's own leaves its memory to the game; a change of the row applies at once. The row and the FPS counter say
-"MihawkGen FG" when the network made the frames, at the Frame generation row's Auto too.
-
-Frame generation steps down with the console's free memory, whatever the row names. Under the textures' reserve
-(`HOS_PS5_TEX_RESERVE_MB`, 1024 MiB) the renderer's own makes the frames, and under half of it none are made and
-their images go back to the console (about 256 MiB at 3840x2160). It steps up one step at a time, from none at one and
-a half times the reserve and to the row's generator at twice it, once the memory has stayed there for ten askings
-(about ten seconds at 60 fps), so memory that comes and goes does not turn the frames on and off. Off in the menu
-gives the images back too. The rows' lines say when memory has stepped it down.
-
-### Lossless Scaling's frame generation
-
-With the player's own `Lossless.dll` (from Lossless Scaling, which is not part of this repository and is not
-distributed with it) the Frame generation by row also offers Lossless Scaling: its frame generation's compute
-shaders are read from that file at run time and run on the console's GPU. The file goes in a `lossless` folder in
-the title's folder (`/data/homebrew/LGSH00001/lossless/Lossless.dll`); ProsperoEden's own
-(`/data/prosperoeden/user/lossless/`) is looked in after it, and `RX_VK_LSFG_DIR` names another place first. Without
-the file the row does not show the value. It makes the frames of 2x to 4x and of Auto; above 4x the renderer's own
-does.
-
-The code is 26 files from [PS5SX2](https://github.com/Swordpdf/PS5SX2) (`ps5/coreorbis/orbis-shims/lsfg`,
-GPL-3.0-or-later), which took them from the Eden emulator, which took them from
-[lsfg-vk](https://github.com/PancakeTAS/lsfg-vk): 23 as they are in `third_party/lsfg`, and the three changed for Longshot
-in `gpu/vk/lsfg`. Each folder's `PROVENANCE.md` has the revisions and what was changed. Not built on Windows or Linux:
-`ps5/build.py` alone compiles them.
-
 ## Threaded rendering
 
 On the console the Threaded rendering row's On is the recorder thread alone (`RX_VK_RECORDER=thread`): the replay's
@@ -166,6 +141,31 @@ either way; the replay's time a frame 22.6 and 23.4 ms without, 19.7 and 20.2 wi
 140 MiB less free memory (the most of that the descriptor pools' 4, not taken here); no faults or late frames. On a base
 PS5, #40 reports 21 to 22 fps going to 25 to 28 with those settings at 1920x1080 and 120 Hz. Not yet measured: the
 recorder thread alone with the console's defaults, and a base PS5 with this build.
+
+## Microphone
+
+The ocarina can be played by voice (humming, whistling or an instrument, with the game's own microphone option on), as on
+a PC, with `HOS_PS5_MIC=1` in `longshot_env.txt`; without it the game is told there is no microphone, as before. With it,
+the DualSense of the user who started the title is listed as "DualSense microphone" (the menu's Microphone row: Default
+is the same one) and read through sceAudioIn (`host/ps5/ps5_mic.h`, GPL-3.0-or-later):
+
+- the service and a port for that user are made once, early (with the controllers, after main: a port opened late, under
+  the game's memory, can be refused), and kept parked while the game does not listen; one capture thread for the run;
+- each of the game's streams reads its own copy, in the format it asked, and never waits;
+- a silent state but 0 (muted with the controller's button, no microphone, another application has it) gives silence and
+  drops what was queued;
+- the port is closed at the exit and at a restart (`hos_ps5_exit`, `hos_ps5_restart`);
+- nothing is written or sent: the log (`ps5: mic:` lines) has counts and levels, never a sample.
+
+The link takes a stub of libSceAudioIn (`ps5/stubs/audio_in_link_stub.c`: the payload SDK has none) beside AGC's, in
+`ps5/tools/link.sh` and the builder's kit. `HOS_PS5_MIC_TYPE=0` tries the voice-chat port type before the general one.
+`tests/test_ps5_microphone.py` runs `ps5_mic.h` on a PC with stand-ins for sceAudioIn.
+
+It comes from [Grapnel](https://github.com/morpheus302/PS5_Grapnel)'s port (`host/posix/ps5_mic.h` there), where it was
+played on a PS5 Slim, firmware 12.60, after mihawk-99's [PS5_RetroArch](https://github.com/mihawk-99/PS5_RetroArch)
+(`src/microphone_ps5.cpp`, `tooling/ps5-stubs/audio_in_link_stub.c`, GPL-3.0-or-later);
+[ProsperoCraft](https://github.com/mateo-cogeanu/ProsperoCraft)'s notes on the console's microphone service showed that
+the port is best made early and kept.
 
 ## Open questions
 
@@ -186,7 +186,7 @@ recorder thread alone with the console's defaults, and a base PS5 with this buil
 ## Known gaps
 
 - Motion controls: the game sees a pad lying still (scePad's sensors are not read yet).
-- Microphone (humming the ocarina): none.
+- Microphone (humming the ocarina): off by default ([Microphone](#microphone)); not yet run from this repository's build.
 - `RX_VK_FORCE_MESH_FALLBACK=1` (upstream's compute mesh path) ran out of memory in Link's house.
 - Preparing every shader before play (`hookshot_shaders.bin` beside `eboot.bin`, from `nx2/shader_census.py` on the PC) works and
   shows its progress, but its 4,128 compute programs alone go at ~1.3 a second.

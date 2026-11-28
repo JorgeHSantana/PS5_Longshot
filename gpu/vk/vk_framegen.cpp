@@ -34,6 +34,7 @@
 #include <sys/stat.h>
 #include "vk_menu.h"
 #include "fg_by.h"
+#include "mem_first.h"
 #include "vk_present_rect.h"
 #include "crt_policy.h"
 #include "vk_gprof.h"
@@ -42,7 +43,7 @@
 #endif
 #include "vk_texture.h"
 #ifdef LONGSHOT_LSFG
-#include "lsfg_backend.h"   // (Lossless Scaling's frame generation: gpu/vk/lsfg over third_party/lsfg, ps5/build.py)
+#include "lsfg/lsfg_backend.h"   // (Lossless Scaling's frame generation: gpu/vk/lsfg)
 namespace mkwvk {
 extern VmaAllocator vma;   // (vk_vma.cpp)
 }
@@ -744,7 +745,7 @@ bool lsfg_feed(VkCommandBuffer cmd, int cur, bool blend) {
                         {fg.w, fg.h, 1}};
     vkCmdCopyImage(cmd, fg.frames[cur].image, VK_IMAGE_LAYOUT_GENERAL, in, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
     full_barrier(cmd);
-    ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (the chain records into cmd directly, outside vk_work.h)
+    ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (Lossless Scaling records into cmd itself: what this thread recorded through vk_work.h reaches cmd first)
     const bool made = lsfgen.be->RecordShared(cmd);   // (the frames themselves: lsfg_take, each at its moment)
     note_work();   // (the chain's dispatches are not counted: the barriers after them are not left out)
     full_barrier(cmd);
@@ -760,7 +761,7 @@ bool lsfg_feed(VkCommandBuffer cmd, int cur, bool blend) {
 /// The frame at t of the way between the last two (after lsfg_feed said true; the chain's nearest moment) into a set's
 /// frame, w x h R8G8B8A8 in GENERAL
 void lsfg_take(VkCommandBuffer cmd, VkImage out, float t) {
-    ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (the chain records into cmd directly, outside vk_work.h)
+    ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (Lossless Scaling records into cmd itself: what this thread recorded through vk_work.h reaches cmd first)
     lsfgen.off += std::fabs(lsfgen.be->RecordGeneration(cmd, t) - t);
     note_work();
     full_barrier(cmd);
@@ -783,7 +784,14 @@ bool lossless_there() {
 #endif
 
 // Only after the display jobs and device have drained (ensure_size), or before any frame used these images.
+#ifdef __PROSPERO__
+void hud_release();   // (below, with the HUD's copies)
+#endif
 void drop_size() {
+#ifdef __PROSPERO__   // (FSR 3.1's images and the HUD's copies for it: let go with the rest, made again if it is still asked)
+    fsr3fi::release();
+    hud_release();
+#endif
 #ifdef LONGSHOT_LSFG
     lsfg_drop();
 #endif
@@ -841,9 +849,9 @@ bool ensure_size(VkCommandBuffer cmd, uint32_t w, uint32_t h, VkFormat color_for
     if (cycle > 0) {
         const int64_t t = now_ns();
         if (!cycle_next) cycle_next = t + cycle;
-        else if (t >= cycle_next) cycle_next = t + cycle, opts.framegen_by = opts.framegen_by >= fg_by::kMost ? fg_by::kLeast : fg_by::step_over(opts.framegen_by + 1, 1);
+        else if (t >= cycle_next) cycle_next = t + cycle, opts.framegen_by = opts.framegen_by >= fg_by::kMost ? fg_by::kLeast : opts.framegen_by + 1;
     }
-    int by = fg_by::known(std::clamp(opts.framegen_by, 0, (int)fg_by::kMost));
+    int by = std::clamp(opts.framegen_by, 0, (int)fg_by::kMost);
 #ifdef __PROSPERO__
     // (the console's memory short: the renderer's own, which holds no images of its own, in place of the network or the
     // chain, whichever the row names: memory_level, below)
@@ -1527,12 +1535,15 @@ bool framegen_wanted(int menu_value, int allow) {
 }
 
 #ifdef __PROSPERO__
-/// (PS5) The step frame generation is at for the memory left (fg_by::level_next), asked every 120 calls (60 presents) on
+/// (PS5) The step frame generation is at for the memory left (fg_by::level_next), asked every 60 of the game's presents on
 /// the replay thread. The line is the textures' reserve (vk_texture.cpp ps5_tex_reserve); RX_VK_FG_AUTO_ROOM_MB=<n> is
 /// another and RX_VK_FG_LEVEL_CYCLE=<seconds> goes through the steps by the clock, both for a test
 static void memory_level_tick() {
-    static const uint64_t line =
-        getenv("RX_VK_FG_AUTO_ROOM_MB") ? (uint64_t)atoll(getenv("RX_VK_FG_AUTO_ROOM_MB")) << 20 : ps5_tex_reserve();
+    // (RX_VK_FG_AUTO_ROOM_MB is the line itself, for a test; without it the reserve, or twice it when frame generation is
+    // the one to give way first: the menu's row, read each time)
+    static const uint64_t set = getenv("RX_VK_FG_AUTO_ROOM_MB") ? (uint64_t)atoll(getenv("RX_VK_FG_AUTO_ROOM_MB")) << 20 : 0;
+    static const uint64_t reserve = ps5_tex_reserve();
+    const uint64_t line = set ? set : mem_first::fg_line(opts.memory_first, reserve);
     static const int64_t cycle =
         getenv("RX_VK_FG_LEVEL_CYCLE") ? (int64_t)atoi(getenv("RX_VK_FG_LEVEL_CYCLE")) * 1000000000 : 0;
     static int64_t cycle_next = 0;
@@ -1544,7 +1555,7 @@ static void memory_level_tick() {
         const int64_t t = now_ns();
         if (!cycle_next) cycle_next = t + cycle;
         else if (t >= cycle_next) cycle_next = t + cycle, next = (level + 1) % 3, room = hos_ps5_direct_room();
-    } else if (asked++ % 120 == 0) {
+    } else if (asked++ % 60 == 0) {
         room = hos_ps5_direct_room();
         static int ups = 0;
         next = fg_by::level_held(level, room, line, &ups);
@@ -1575,18 +1586,27 @@ static void release_when_off() {
 }
 #endif
 
-bool framegen_on() {
+static bool framegen_asked() {
     static const int allow = !getenv("RX_VK_FRAMEGEN") || atoi(getenv("RX_VK_FRAMEGEN")) != 0;
     // (longshot: off while NVIDIA Streamline makes DLSS FG's frames, vk_dlssg.cpp)
-    const bool wanted = framegen_wanted(opts.framegen, allow) && !dev.offscreen && !fg.failed && !dlssg_active();
+    return framegen_wanted(opts.framegen, allow) && !dev.offscreen && !fg.failed && !dlssg_active();
+}
+
+// (asked by the display thread too, present_image's frame slots: it reads, and nothing in it waits. On the console the
+// step by the memory left and the images let go are framegen_memory_tick's, which waits for that thread)
+bool framegen_on() {
 #ifdef __PROSPERO__
-    if (wanted) memory_level_tick();
-    if (!wanted || memory_level.load(std::memory_order_relaxed) >= 2) {
-        if (fg.init) release_when_off();
-        return false;
-    }
+    if (memory_level.load(std::memory_order_relaxed) >= 2) return false;
 #endif
-    return wanted;
+    return framegen_asked();
+}
+
+void framegen_memory_tick() {
+#ifdef __PROSPERO__
+    const bool asked = framegen_asked();
+    if (asked) memory_level_tick();
+    if ((!asked || memory_level.load(std::memory_order_relaxed) >= 2) && fg.init) release_when_off();
+#endif
 }
 
 int framegen_memory_level() { return memory_level.load(std::memory_order_relaxed); }
@@ -1913,6 +1933,20 @@ void hud_free_dead() {
         }
     }
 }
+#ifdef __PROSPERO__
+/// (PS5) The HUD's copies go back to the console's memory with FSR 3.1's images (drop_size: every queue idle)
+void hud_release() {
+    std::lock_guard lk(hud.mu);
+    for (Img& i : hud.before) drop_img(i);
+    for (Img& i : hud.after) drop_img(i);
+    drop_img(hud.source), drop_img(hud.hudless), drop_img(hud.fit), drop_img(hud.layer);
+    hud.prev = hud.layered = false;
+    for (HudState::Dead& d : hud.dead) drop_img(d.img);
+    hud.dead.clear();
+    hud.format = VK_FORMAT_UNDEFINED, hud.pw = hud.ph = hud.sw = hud.sh = 0;
+    hud.picture = VK_NULL_HANDLE, hud.tex = nullptr, hud.fresh = hud.ready = false;
+}
+#endif
 bool hud_image(VkCommandBuffer cmd, Img& i, uint32_t w, uint32_t h, VkFormat f, VkImageUsageFlags usage) {
     if (i.image) return true;
     if (!make_img(i, w, h, f, usage)) return false;

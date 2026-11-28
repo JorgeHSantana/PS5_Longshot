@@ -56,6 +56,9 @@
 #endif
 #include "longshot_no_gpu.h"   // (why Vulkan listed no GPU, where the PC says: pick_device)
 #include "switches.h"   // (the switches' table: what the run has set, said at the start)
+#ifdef __PROSPERO__
+extern "C" int hos_ps5_pro_mode(void);   // (host/ps5/win32_ps5.c: the title has the Pro's memory; auto_profile)
+#endif
 #ifndef _WIN32
 extern char** environ;
 #endif
@@ -504,6 +507,9 @@ bool create_device() {
     optional(VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME, dev.pipeline_library);
     bool module_id = false;   // (not a field of dev: vk_state.h is part of the translator's stamp)
     optional(VK_EXT_SHADER_MODULE_IDENTIFIER_EXTENSION_NAME, module_id);
+    bool cs_deriv_khr = false, mixed_fdot = false;
+    optional(VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME, cs_deriv_khr);
+    optional(VK_VALVE_SHADER_MIXED_FLOAT_DOT_PRODUCT_EXTENSION_NAME, mixed_fdot);
     if (dev.pipeline_library) optional(VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME, dev.graphics_pipeline_library);
     optional(VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME, dev.custom_border_color);
     optional(VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME, dev.dynamic_state3);
@@ -730,6 +736,10 @@ bool create_device() {
     // program's code: vk_programs.h. Nothing else uses it)
     VkPhysicalDeviceShaderModuleIdentifierFeaturesEXT module_idf{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_MODULE_IDENTIFIER_FEATURES_EXT};
     if (module_id) *tail = &module_idf, tail = &module_idf.pNext;
+    VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR cs_deriv{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR};
+    if (cs_deriv_khr) *tail = &cs_deriv, tail = &cs_deriv.pNext;
+    VkPhysicalDeviceShaderMixedFloatDotProductFeaturesVALVE mixed_dot_feat{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_MIXED_FLOAT_DOT_PRODUCT_FEATURES_VALVE};
+    if (mixed_fdot) *tail = &mixed_dot_feat, tail = &mixed_dot_feat.pNext;
     if (dev.mesh_shader) *tail = &mesh, tail = &mesh.pNext;
     if (dev.null_descriptor) *tail = &robust2, tail = &robust2.pNext;
     if (dev.index_uint8) *tail = &u8, tail = &u8.pNext;
@@ -2104,6 +2114,9 @@ void auto_profile() {
     hw.vendor = p.vendorID == 0x10de ? ::auto_settings::NVIDIA : p.vendorID == 0x1002 ? ::auto_settings::AMD
               : p.vendorID == 0x8086 ? ::auto_settings::INTEL : ::auto_settings::OTHER;
     hw.integrated = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+#ifdef __PROSPERO__
+    hw.ps5_pro = hos_ps5_pro_mode() != 0;
+#endif
     for (uint32_t i = 0; i < dev.memory.memoryHeapCount; i++)
         if (dev.memory.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
             hw.vram_mb = std::max<uint32_t>(hw.vram_mb, (uint32_t)(test_vram_bytes(dev.memory.memoryHeaps[i].size) >> 20));

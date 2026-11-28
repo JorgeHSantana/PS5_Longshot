@@ -104,7 +104,8 @@ void reset();
 
 /// (longshot) Frame generation off or not this one (vk_framegen.cpp framegen_idle): the images let go once the GPU is done with
 /// them, and those of earlier sizes too (free_dead ran only in generate). The next generate makes them again. Every present
-/// while it is idle: nothing to do once they are gone
+/// while it is idle: nothing to do once they are gone. (PS5: also when the Frame generation by row left it or memory is
+/// short, vk_framegen.cpp release_when_off: about 450 MiB at 3840x2160 with the HUD's copies)
 void release();
 
 } // namespace mkwvk::fsr3fi

@@ -6,6 +6,9 @@
 namespace mkwvk {
 
 bool framegen_on();
+/// (PS5) Once a game's present, on the replay thread, before framegen_on is asked for it: frame generation's step for
+/// the console's memory left, and its images let go when it is off. It waits for the display thread; nothing elsewhere
+void framegen_memory_tick();
 /// (RX_VK_FG_LATENCY_LOG) Before the swapchain is destroyed (retire_swapchain): the log's waits for its presents end first
 void fg_latency_swapchain_gone();
 /// (longshot) Frame generation's setting as it runs: the Insert menu's (opts.framegen: 0 Off, 1 Auto, 2 to 8 a fixed

@@ -5,6 +5,7 @@
 
 namespace mkwvk {
 const char* tx_upscaler(int v);     // (the Upscaler that runs, as its row names it)
+int menu_res_press_level();   // (PS5, vk_menu.cpp: the level the Render resolution is held at for the memory left, res_press.h)
 const char* tx_resolution(int v);   // (the Render resolution at value v for the Upscaler that runs, with the 3D's size)
 const char* dlss_preset_env();      // (RX_VK_DLSS_PRESET for this run, as the DLSS model row takes it, or nullptr)
 } // namespace mkwvk

@@ -20,6 +20,7 @@
 
 #include "vk_fsr3fi.h"
 #include "vk_dlssg.h"   // (dlssg_active: the renderer's own frame generation is off then)
+#include "vk_framegen.h"   // (PS5: framegen_by_short)
 #include "vk_menu.h"    // (the Frame generation row)
 #include "vk_gprof.h"   // (RX_VK_PASS_TIMING: a span per pass, so the report names them)
 #include "vk_texture.h"
@@ -350,7 +351,13 @@ uint32_t asked() {
     }();
     if (env >= 0) return env ? 1u : 0u;
     // (DLSS FG on the row: where DLSS-G makes none; FSR 3.1 FG: all of them; Built-in FG: the renderer's own)
+#ifdef __PROSPERO__
+    // (the console's row has its own generators after FSR 3.1 FG, fg_by.h: asked at its own value alone, and not while the
+    // console's memory is short, when the renderer's own makes the frames: vk_framegen.cpp memory_level)
+    return opts.framegen >= 1 && opts.framegen_by == 2 && !framegen_by_short() ? 1u : 0u;
+#else
     return opts.framegen >= 1 && opts.framegen_by != 1 ? 1u : 0u;
+#endif
 }
 
 /// kKeepStatic, unless RX_VK_FSR_FG_HUD=0 (AMD's passes, the HUD moved with the scene: for an A/B)

@@ -33,7 +33,7 @@ GRAPHICS = [
     ("Accessibility", ["Colour vision correction"]),
     ("Post-processing", ["ReShade preset", "Compare ReShade Preset", "User preset file", "Rescan ReShade presets"]),
     ("Detail", ["Anisotropic filtering", "Shadow resolution"]),
-    ("GPU and memory", ["GPU device"]),
+    ("GPU and memory", ["GPU device", "When memory runs short"]),
 ]
 
 
