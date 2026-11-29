@@ -277,7 +277,8 @@ The DualSense of the user who started the title. By default the buttons sit wher
 Rumble goes to the controller. Motion controls and the touch pad's surface are not read. The menu's Controls tab can
 move the buttons.
 
-**Microphone (off by default):** with a line `HOS_PS5_MIC=1` in `longshot_env.txt`, the game hears the DualSense's own
+**Microphone:** with a line `HOS_PS5_MIC=1` in `longshot_env.txt` (the builder writes it for both consoles' profiles;
+without the line it is off), the game hears the DualSense's own
 microphone, the controller of the user who started the title, for the ocarina played by voice (hum, whistle or play an
 instrument near the controller, with the game's own microphone option on). The menu's Audio tab then lists it as
 "DualSense microphone" in the **Microphone** row. The controller's mute button cuts it: the game then hears silence,

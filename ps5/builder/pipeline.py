@@ -37,9 +37,10 @@ EXE = ".exe" if os.name == "nt" else ""
 # at the least, against the Pro mode's 3.2 GB. With that much less room the base profile keeps PS5_Hookshot's 512-texel
 # textures (the Pro's 1024 take 135 MB more in the forest). The switches go in longshot_env.txt in the title folder, which
 # the title reads at its start (host/hos_main.c); a line the player adds there afterwards is theirs.
+# (HOS_PS5_MIC: the DualSense's microphone for the ocarina, on in both profiles; the player's longshot_env.txt can take it out)
 MODELS = {
-    "base": {"name": "PS5 / PS5 Slim", "attribute3": 0x140040, "env": {"RX_VK_TEX_MAX_DIM": "512"}},
-    "pro": {"name": "PS5 Pro", "attribute3": 0x8540040, "env": {}},
+    "base": {"name": "PS5 / PS5 Slim", "attribute3": 0x140040, "env": {"RX_VK_TEX_MAX_DIM": "512", "HOS_PS5_MIC": "1"}},
+    "pro": {"name": "PS5 Pro", "attribute3": 0x8540040, "env": {"HOS_PS5_MIC": "1"}},
 }
 STEPS = ["Reading the game's program", "Translating it", "Compiling for the console", "Linking", "Making the title folder",
          "Listing the game's shaders"]

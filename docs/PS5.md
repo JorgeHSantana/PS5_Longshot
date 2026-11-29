@@ -145,7 +145,8 @@ recorder thread alone with the console's defaults, and a base PS5 with this buil
 ## Microphone
 
 The ocarina can be played by voice (humming, whistling or an instrument, with the game's own microphone option on), as on
-a PC, with `HOS_PS5_MIC=1` in `longshot_env.txt`; without it the game is told there is no microphone, as before. With it,
+a PC, with `HOS_PS5_MIC=1` in `longshot_env.txt` (the builder's two profiles, PS5 / PS5 Slim and PS5 Pro, write that
+line); without it the game is told there is no microphone, as before. With it,
 the DualSense of the user who started the title is listed as "DualSense microphone" (the menu's Microphone row: Default
 is the same one) and read through sceAudioIn (`host/ps5/ps5_mic.h`, GPL-3.0-or-later):
 
