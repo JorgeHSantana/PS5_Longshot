@@ -8,7 +8,7 @@
 Both are made by upstream's builder (`longshot-builder dev console-lists`, builder/crates/longshot-builder/src/dev):
 
 - longshot_shaders.bin: every shader program in the player's own game (build-assets' census), read from the .nup in place
-  through its romfs index (`longshot-builder index`, into work/index: a few MB, once per .nup), or from an unpacked dump's
+  through its romfs index (`longshot-builder dev index`, into work/index: a few MB, once per .nup), or from an unpacked dump's
   romfs folder. It holds game code: it is made on the player's machine from their game, never shipped or committed.
 - longshot_pipeline_states_shipped.bin: the pipeline state list of assets/pipeline_states/ (no game code: hashes, formats and
   draw state), merged as a release's, less the lists converted from another emulator's records (TRIMMED): those were never
@@ -48,7 +48,7 @@ def make(builder, src, game, work, out, jobs=1):
         mark = os.path.join(index, ".from")
         if not (os.path.exists(mark) and open(mark).read() == stamp):
             os.makedirs(index, exist_ok=True)
-            subprocess.run([builder, "index", "--game", game, "--out", index], check=True, stdout=subprocess.DEVNULL)
+            subprocess.run([builder, "dev", "index", "--game", game, "--out", index], check=True, stdout=subprocess.DEVNULL)
             with open(mark, "w") as f:
                 f.write(stamp)
         source = ["--index", index]
