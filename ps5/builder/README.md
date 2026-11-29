@@ -46,6 +46,7 @@ Upstream replaced its Python lifter (`nx2/`) with `longshot-builder` (Rust), whi
 | Compiling | 30-odd chunks of C, the giants cut by `nx2/split_giants.py` | the lift's ~500 units of IR as they are (the lifter cuts them by cost) |
 | Linking | the kit's objects | the same, and `lib/liblongshot_rs.a`: the game's Rust, with Rust's standard library built for emulated thread-local storage |
 | Shader lists | `nx2/shader_census.py`, `nx2/pipeline_states.py` | `longshot-builder dev console-lists` (a command added here) |
+| Button prompts | none: the Switch's icons | the same command with `--prompts-work`: `prompts/` in the title folder, the controllers' icons drawn into the game's own font and textures (the DualSense's by default) |
 
 The kit's objects are compiled with no game, so with no lift: against a copy of the lift's runtime and of the
 `a64_config.h` those options make it write (`ps5/build.py` `KIT_CONFIG`). `pipeline.py` stops a build whose lift wrote
