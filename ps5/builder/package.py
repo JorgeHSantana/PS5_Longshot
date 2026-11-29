@@ -44,6 +44,7 @@ DOWNLOADS = {   # name: (url, sha256)
 PACKAGES = ["PyQt6==6.12.1"]
 # (longshot-builder for Windows is cross-built for llvm-mingw's own target: rustup target add x86_64-pc-windows-gnullvm)
 WINDOWS_RUST_TARGET = "x86_64-pc-windows-gnullvm"
+RUST_VERSION = "1.99"   # (Cargo.toml's rust-version)
 LLVM_KEEP = {
     "linux-x64": ["bin/clang-23", "bin/clang", "bin/lld", "bin/ld.lld", "bin/llvm-nm", "lib/libclang-cpp.so.23.1",
                   "lib/libLLVM.so.23.1", "lib/clang/23/include", "LICENSE.TXT"],
@@ -123,6 +124,16 @@ def version():
     return subprocess.run(["git", "-C", ROOT, "describe", "--tags", "--always"], capture_output=True, text=True).stdout.strip() or "dev"
 
 
+def cargo_env(target=None):
+    """The environment cargo is run with. With rustup there, the Rust the workspace asks for is installed (with the
+    target's standard library, for the cross-build) and chosen; without it, the cargo found is used as it is"""
+    env = dict(os.environ)
+    if shutil.which("rustup"):
+        run(["rustup", "toolchain", "install", RUST_VERSION, "--profile", "minimal"] + (["--target", target] if target else []))
+        env["RUSTUP_TOOLCHAIN"] = RUST_VERSION
+    return env
+
+
 def native_parts(system, vulkan, cache, top, kit):
     """ps5-native-tool (PS5_Vulkan tooling/native: the ELF made the console's executable, and signed), its runtime linked
     in, and longshot-builder (upstream's builder, Rust: it reads the game file, ZBIC-compressed program and all, and
@@ -152,7 +163,7 @@ def native_parts(system, vulkan, cache, top, kit):
     # (the kit's own copy is the build PC's: each package has its system's in tools/bin, where pipeline.py looks first)
     kits = os.path.join(kit, "tools", "bin", "longshot-builder")
     if system == "windows-x64":
-        env = dict(os.environ)
+        env = cargo_env(WINDOWS_RUST_TARGET)
         env["CARGO_TARGET_%s_LINKER" % WINDOWS_RUST_TARGET.upper().replace("-", "_")] = cc
         run(["cargo", "build", "--release", "-p", "longshot-builder", "--target", WINDOWS_RUST_TARGET], cwd=ROOT, env=env)
         shutil.copy2(os.path.join(ROOT, "target", WINDOWS_RUST_TARGET, "release", "longshot-builder.exe"),
@@ -160,7 +171,7 @@ def native_parts(system, vulkan, cache, top, kit):
     else:
         # (built here, not taken from the kit: the kit's was linked on the PC that made the kit, whose C library may be
         # newer than a player's; the packaging PC is the older system on purpose)
-        run(["cargo", "build", "--release", "-p", "longshot-builder"], cwd=ROOT)
+        run(["cargo", "build", "--release", "-p", "longshot-builder"], cwd=ROOT, env=cargo_env())
         shutil.copy2(os.path.join(ROOT, "target", "release", "longshot-builder"), os.path.join(top, "tools", "bin", "longshot-builder"))
     if os.path.exists(kits):
         os.remove(kits)

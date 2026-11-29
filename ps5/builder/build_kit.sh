@@ -23,6 +23,8 @@ SDK_REV=55a2de04e3364f0a6c8d6c337dc95436cf091ef0
 MIHAWKGEN_REV=c57232a9f16bcb6df5fe07c9bb631518f2b1cc0e
 # (the headers gpu/vk is compiled with: scripts/linux/deps.sh's pins, which ps5/build.py names)
 VK_HEADERS=v1.4.345 SPIRV_HEADERS=vulkan-sdk-1.4.341.0 VMA=v3.3.0
+# (Cargo.toml's rust-version)
+RUST_VERSION=1.99
 # (RADV's build; the translation is upstream's builder now, Rust: no Python package of its own)
 PYTHON_PACKAGES=(meson ninja mako pyyaml packaging)
 APT_PACKAGES="git curl wget unzip xz-utils rsync make nasm pkg-config bison flex file ca-certificates python3 python3-venv \
@@ -74,7 +76,7 @@ done
 if (( ${#missing[@]} )); then
     note "not found: ${missing[*]}"
     note "on Ubuntu or Debian: sudo bash ${BASH_SOURCE[0]} --install-packages"
-    note "cargo: Rust, from https://rustup.rs (the repository's rust-toolchain names the version), with the rust-src component"
+    note "cargo: Rust, from https://rustup.rs (version $RUST_VERSION: rustup installs it below when it is there), with the rust-src component"
     exit 1
 fi
 clang_major=$(clang --version | sed -n 's/.*clang version \([0-9]*\).*/\1/p' | head -1)
@@ -172,6 +174,12 @@ run ffmpeg bash ps5/tools/build-ffmpeg.sh
 run zstd bash ps5/tools/build-zstd.sh
 
 step "the game's Rust for the console, and the translator for this PC (cargo; 5 to 15 minutes the first time)"
+# (the Rust the workspace asks for, with the standard library's sources: build-rust.sh builds that library for the console.
+# With rustup there it is installed and chosen here; without it, the cargo found is used as it is)
+if command -v rustup > /dev/null; then
+    run rust-toolchain rustup toolchain install "$RUST_VERSION" --profile minimal --component rust-src
+    export RUSTUP_TOOLCHAIN=$RUST_VERSION
+fi
 run rust-console bash ps5/tools/build-rust.sh
 run rust-builder cargo build --release -p longshot-builder
 [[ -x $root/target/release/longshot-builder ]] || die "cargo did not leave target/release/longshot-builder"
