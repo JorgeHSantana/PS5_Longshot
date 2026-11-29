@@ -206,6 +206,11 @@ static int keyboard_built;   /* (the build made the keyboard face: prompts/keybo
 /* Auto's face: the first controller's (by SDL's name and type: sdl, the SDL it came from); with none, and none through XInput
    either, the keyboard's */
 static int auto_face(const char *name, int sdl, int type) {
+#ifdef __PROSPERO__
+    /* (PS5: the console's pad is a DualSense whether or not one is on yet when the game starts; with none on, Auto was the
+       keyboard's keys, or the Switch's icons without the keyboard face) */
+    if (!name[0]) return HOS_PROMPT_PS5;
+#endif
     return !name[0] && keyboard_built && !hos_xinput_pads() ? HOS_PROMPT_KEYBOARD : face_of_pad(name, sdl, type);
 }
 
