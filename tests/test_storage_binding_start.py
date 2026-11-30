@@ -50,7 +50,7 @@ def main():
         ("return storage_binding_start(address, storage_binding_align());" in fn, "a handle program's storage buffer is read from the address as given"),
         ("h.min_ssbo_alignment = storage_binding_align();" in shader and "p.min_ssbo_alignment = storage_binding_align();" in shader, "the translation is not told the same alignment"),
         ("const uint64_t salign = storage_binding_align();" in draw, "the descriptor writer does not bind by the same alignment"),
-        ("storage_binding.h" not in read("nx2", "translator_files.py"), "the pure header joined the translator's stamp"),
+        ("storage_binding.h" not in read("ps5", "pylib", "translator_files.py"), "the pure header joined the translator's stamp"),
     ]
     bad = [why for ok, why in checks if not ok]
     for why in bad:
