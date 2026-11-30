@@ -464,6 +464,31 @@ static LONG WINAPI report_crash(EXCEPTION_POINTERS *info) {
         hos_log("%s", hb);
     }
 #endif
+#ifdef __PROSPERO__
+    {   /* (PS5: backtrace() above walks this handler's own frames, and a fault is often inside a system library the
+           program called, a memcpy say: the registers, and the words of the faulting stack that point into the program,
+           name who called it. The first two faults only: a fault that comes again says the same) */
+        static int said;
+        uintptr_t hos_ps5_exe_base(void);
+        if (__atomic_fetch_add(&said, 1, __ATOMIC_RELAXED) < 2) {
+            const CONTEXT *x = info->ContextRecord;
+            const uint64_t lo = hos_ps5_exe_base(), hi = lo + 0x21900000ull;   /* (the program's code: 0x218f2115 bytes) */
+            char hb[1024];
+            int n = 0;
+            hb[0] = 0;
+            if (x->Rsp && !(x->Rsp & 7))
+                for (int i = 0; i < 192 && n < (int)sizeof hb - 16; i++) {
+                    const uint64_t w = ((const uint64_t *)x->Rsp)[i];
+                    if (w >= lo && w < hi) n += snprintf(hb + n, sizeof hb - n, " %#llx", (unsigned long long)(w - lo));
+                }
+            hos_log("CRASH: registers: rip %#llx rsp %#llx rdi %#llx rsi %#llx rdx %#llx rcx %#llx rax %#llx r8 %#llx r9 %#llx; "
+                    "the program's addresses on the stack (eboot+):%s", (unsigned long long)x->Rip, (unsigned long long)x->Rsp,
+                    (unsigned long long)x->Rdi, (unsigned long long)x->Rsi, (unsigned long long)x->Rdx,
+                    (unsigned long long)x->Rcx, (unsigned long long)x->Rax, (unsigned long long)x->R8,
+                    (unsigned long long)x->R9, hb);
+        }
+    }
+#endif
     Ctx *c = hos_ctx();
     if (c) {
         hos_log("CRASH: thread %s, sp %#llx", hos_thread_name(hos_self()), (unsigned long long)c->x[31]);
