@@ -124,6 +124,15 @@ sdk_pin=$(sed -n 's/^sdk_revision=//p' "$vulkan/tools/setup-native-dependencies.
 if [[ $(cat "$vulkan/.deps/native/ps5-payload-sdk/.ps5-sdk-revision" 2> /dev/null) == "$sdk_pin" ]]; then
     note "there already"
 else
+    # (zlib.net, where that script fetches zlib, gave a runner something else (2026-11-29): the same archive from zlib's
+    # releases is put where the script looks first; it checks the archive's hash itself, and fetches again otherwise)
+    zlib_version=$(sed -n 's/^zlib_version="\(.*\)"$/\1/p' "$vulkan/tools/setup-native-dependencies.sh")
+    zlib_archive="$vulkan/.deps/native/zlib/zlib-$zlib_version.tar.gz"
+    if [[ -n $zlib_version && ! -f $zlib_archive ]]; then
+        mkdir -p "$(dirname "$zlib_archive")"
+        curl -fsSL --retry 3 "https://github.com/madler/zlib/releases/download/v$zlib_version/zlib-$zlib_version.tar.gz" \
+            -o "$zlib_archive" || rm -f -- "$zlib_archive"
+    fi
     (cd "$vulkan" && run vulkan-sdk bash tools/setup-native-dependencies.sh)
 fi
 
