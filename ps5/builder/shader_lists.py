@@ -15,6 +15,11 @@ Both are made by upstream's builder (`longshot-builder dev console-lists`, build
   drawn by Longshot itself, none of their records turned up in any recorded list, the PS5's own play included (2026-11-19:
   0 of 13,446), and they would add a fifth to the first start's work on the console.
 
+With them, when the kit has what they are drawn from (assets/prompt_faces, third_party/kenney_input*), the same command
+makes prompts/: the controllers' icons the game shows in place of the Switch's (host/prompts.c; the menu's Button prompts
+row, whose Auto is the DualSense's on the console). They are drawn into the game's own font and textures, so they are
+made here from the player's game as well.
+
 Why on the PS5: a pipeline the driver compiles in play leaves its compile's memory in the title heap, freed but kept (a cold
 driver cache: 906 MiB of heap mapped for 489 in use, against 570 for 485 warm, in the same Kokiri walk on a base console), and
 the base console then runs out entering a new area (Castle Town, issues #4 and #24). Built before play and in a launch of its
@@ -53,6 +58,9 @@ def make(builder, src, game, work, out, jobs=1):
             say("note: no romfs/ in %s, so no shader lists: the game compiles its shaders as it plays" % game)
             return
         source = ["--romfs", romfs]
+    prompts = os.path.isdir(os.path.join(src, "assets", "prompt_faces"))
+    if prompts:
+        source += ["--prompts-work", os.path.join(work, "prompts")]
     r = subprocess.run([builder, "dev", "console-lists"] + source + ["--repo", src, "--out", out, "--leave-out", ",".join(TRIMMED),
                                                                     "--jobs", str(jobs)], capture_output=True, text=True)
     for line in (r.stdout + r.stderr).splitlines():
@@ -62,6 +70,8 @@ def make(builder, src, game, work, out, jobs=1):
     for name in (SEED, LIST):
         if not os.path.exists(os.path.join(out, name)):
             sys.exit("shader lists: %s was not made" % name)
+    if prompts and not os.path.exists(os.path.join(out, "prompts", "External.bfotf")):
+        sys.exit("shader lists: prompts/ was not made")
 
 
 def main():
