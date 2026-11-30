@@ -25,6 +25,7 @@ MENU_MODULE(upscale_auto_ps5) {
               .kind = menu::Kind::Toggle,
               .value = &opts.mode_auto,
               .lo = 0, .hi = 1,
+              .preset_exempt = true,   // (no preset sets it: turning it on leaves the Quality preset as it is)
               .hint = hn_mode_auto,
               .on_change = MENU_HOOK([](int v) {
                   // (a steady size for the steps to start from: the game's dynamic one is the other row's)

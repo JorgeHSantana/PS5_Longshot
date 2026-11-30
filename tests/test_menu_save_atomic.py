@@ -68,7 +68,8 @@ enum { HOS_SW_N = 16, HOS_KEY_OC_NOTE_L = 24, HOS_KEY_OC_NOTE_X = 28, HOS_KEY_TO
 enum { HOS_BIND_PAD, HOS_BIND_KEY, HOS_BIND_SPRINT_AUTO };
 struct Out { unsigned w, h; };
 struct Options { int preset = 1, fps_cap = 0, vram_budget = 1, output_res = 0, ultrawide = 1, game_lang = 0, budget = 1,
-                 hold_toggle = 0, sprint_toggle = 0, gpu_device = 0; } opts;
+                 hold_toggle = 0, sprint_toggle = 0, gpu_device = 0,
+                 upscaler_auto = 0, mode_auto = 0; } opts;   // (the last two: the PS5's rows by the load, upscale_gov.h)
 // (a module's row's own setting: save() writes no line for an unsaved one, a view of other rows, #2383)
 struct Setting { bool unsaved = false; };
 struct Row { const char* name; int* value; const Setting* setting = nullptr; };

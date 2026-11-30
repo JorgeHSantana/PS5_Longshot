@@ -1080,7 +1080,8 @@ void save() {
             bool mine = key == "audio_output_device_id" || key == "audio_output_device_name" || key == "output_device" ||
                         key == "microphone_device" || key == "options_version" || key == "memory_budget" || key == "auto_for" ||
                         key == "auto_tuned" || key == "auto_output" || key == "auto_steps";
-            mine |= key == "upscaler_auto" || key == "mode_auto";   // (PS5: upscale_gov.h)
+            mine |= key == "upscaler_auto";   // (PS5: the Upscaler row at Auto, upscale_gov.h)
+            mine |= key == "mode_auto";       // (and the Auto resolution row)
             mine |= key == "sprint_auto_bind";
             mine |= key == "fullscreen_monitor_id";
             mine |= key == "fullscreen_monitor_name";
