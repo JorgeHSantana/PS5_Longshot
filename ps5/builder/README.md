@@ -41,7 +41,7 @@ Upstream replaced its Python lifter (`nx2/`) with `longshot-builder` (Rust), whi
 
 | Step | Before | Now |
 |---|---|---|
-| Reading the game | `nx2/nup.py` (Python, with the `zbic` helper library) | `longshot-builder image` |
+| Reading the game | `nx2/nup.py` (Python, with the `zbic` helper library) | `longshot-builder dev image` |
 | Translating | `nx2/lift.py` to C, with the `a64emit` helper library | `longshot-builder dev lift --memory-base 0x1000000000 --dirty-pages 16777216` to IR |
 | Compiling | 30-odd chunks of C, the giants cut by `nx2/split_giants.py` | the lift's ~500 units of IR as they are (the lifter cuts them by cost) |
 | Linking | the kit's objects | the same, and `lib/liblongshot_rs.a`: the game's Rust, with Rust's standard library built for emulated thread-local storage |
