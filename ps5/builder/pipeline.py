@@ -355,7 +355,7 @@ def link(kit, info, work, objects, lld, nm):
     with open(os.path.join(out, "local.map"), "w") as f:
         f.write("{\n    local:\n" + "".join("        %s;\n" % n for n in info.get("local_symbols", [
             "fnmatch", "isatty", "pthread_setname_np", "timegm", "syscall", "pipe2", "accept4", "posix_fadvise", "getpwuid",
-            "umask"])) + "};\n")
+            "umask", "clock_gettime"])) + "};\n")   # (ps5/tools/link.sh's list: tests/test_ps5_local_symbols.py holds the two together)
     elf = os.path.join(out, "llvm-pie.elf")
     stubs = [os.path.join(kit, "lib", "stubs", n) for n in ("libSceAgc.so", "libSceAgcDriver.so", "libSceAudioIn.so")]
     sdk_lib = os.path.join(kit, "sdk", "target", "lib")
