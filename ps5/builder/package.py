@@ -63,7 +63,7 @@ Builds the PlayStation 5 title folder of Longshot from your own copy of the game
    The build takes 40 to 70 minutes and 12 GB of disk. On a computer with little memory free, set Memory to use
    (2 GB at the least): the build keeps within it, more slowly.
 3. Copy the folder it makes (LGSH00001) to /data/homebrew on the console, or send it from the window over FTP.
-   Your game file goes to /data/eglantineps5/roms on the console.
+   Your game file goes to the console as /data/longshot/oot.nup.
 
 The folder it makes comes from your game: never share it. This builder holds no game files.
 What the builder is made of, and the licences: kit/NOTICE.md and LICENSE.

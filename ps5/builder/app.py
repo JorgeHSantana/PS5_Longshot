@@ -257,8 +257,8 @@ class Window(QWidget):
         send_row.addWidget(self.port)
         send_row.addWidget(self.send)
         self.send_note = QLabel("When the build is done: copy the title folder to <b>/data/homebrew</b> on the console yourself, "
-                                "or send it from here with the console's FTP server running. Your game file goes to "
-                                "<b>/data/eglantineps5/roms</b> on the console.")
+                                "or send it from here with the console's FTP server running. Your game file goes to the console as "
+                                "<b>/data/longshot/oot.nup</b>.")
         self.send_note.setWordWrap(True)
         self.send_note.setTextFormat(Qt.TextFormat.RichText)
 
