@@ -298,13 +298,17 @@ pad_poll(struct pad *pad)
       state->taken_count = 0;
       const int count = scePadRead(state->handle, samples, 64);
       if (count < 0)
-         state->connected = false;
+         state->connected = false, state->motion_handle = -1;
       for (int i = 0; i < count && i < 64; i++) {
          const struct pad_sample *s = &samples[i];
          state->taken[state->taken_count++] = (struct pad_reading){
             s->buttons, s->left_x, s->left_y, s->right_x, s->right_y, s->l2, s->r2,
             s->connected != 0, s->timestamp_us};
          state->connected = s->connected != 0;
+         /* (a controller that went away comes back with its sensors off, under the same handle: pad_motion sends its
+          * switch again when hos_sdl_ps5.c's pad is opened anew and asks, instead of taking it for on already) */
+         if (!s->connected)
+            state->motion_handle = -1;
          if (s->connected && !(s->buttons & PAD_INTERCEPTED))
             state->last = *s;
          else if (s->connected) /* (the shell has the pad: the aim stops rather than keep the last turn) */

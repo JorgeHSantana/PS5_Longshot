@@ -43,7 +43,7 @@ Upstream's Linux build is the base: `host/` with `host/posix`'s Win32 calls, and
 
 | Linux build | PS5 | File |
 | --- | --- | --- |
-| SDL3 or SDL2 (window, controllers, sound, microphones) | VK_KHR_display, the DualSense through scePad, sceAudioOut; the DualSense's microphone through sceAudioIn with `HOS_PS5_MIC=1` (below) | `host/ps5/hos_sdl_ps5.c`, `host/ps5/platform.c` (PS5_VulkanTemplate's), `host/ps5/ps5_mic.h` |
+| SDL3 or SDL2 (window, controllers, sound, microphones) | VK_KHR_display, the DualSense through scePad, sceAudioOut; the DualSense's microphone through sceAudioIn (below; `HOS_PS5_MIC=0`: none) | `host/ps5/hos_sdl_ps5.c`, `host/ps5/platform.c` (PS5_VulkanTemplate's), `host/ps5/ps5_mic.h` |
 | The guest window at 16 TiB, all of it readable, pages made on first touch | at 64 GiB, 64 GiB of it, reserved and committed in 64 KiB units of direct memory, as on Windows; large commits backed on first touch. A unit's memory is zeroed before it is mapped where the game looks (`host/ps5/zero_first.h`; `HOS_PS5_ZERO_FIRST=0`: after, as it was, which lost the stores another thread made meanwhile; `HOS_PS5_ZERO_WAIT_US`, a test's, waits before the zeros) | `host/ps5/win32_ps5.c`, `host/hos.h`, `host/hos_main.c` |
 | `hookshot_vk.so` and `libvulkan.so.1` loaded at run time | linked in; `dlopen`/`dlsym` answer from a table | `host/ps5/win32_ps5.c` |
 | Thread and fiber stacks from mmap | reserved in full, 256 KiB backed and grown on fault, freed once the thread has ended; at most 16 MiB (`HOS_PS5_STACK_MB`) | `host/ps5/win32_ps5.c` |
@@ -181,8 +181,8 @@ Town, and a session longer than 160 s.
 ## Microphone
 
 The ocarina can be played by voice (humming, whistling or an instrument, with the game's own microphone option on), as on
-a PC, with `HOS_PS5_MIC=1` in `longshot_env.txt`; without it the game is told there is no microphone, as before. With it,
-the DualSense of the user who started the title is listed as "DualSense microphone" (the menu's Microphone row: Default
+a PC. It is on: the controller's own mute button gives the game silence. With `HOS_PS5_MIC=0` in `longshot_env.txt` the
+game is told there is no microphone and nothing calls sceAudioIn. The DualSense of the user who started the title is listed as "DualSense microphone" (the menu's Microphone row: Default
 is the same one) and read through sceAudioIn (`host/ps5/ps5_mic.h`, GPL-3.0-or-later):
 
 - the service and a port for that user are made once, early (with the controllers, after main: a port opened late, under
@@ -224,8 +224,11 @@ the port is best made early and kept.
 
 ## Known gaps
 
-- Motion controls: the game sees a pad lying still (scePad's sensors are not read yet).
-- Microphone (humming the ocarina): off by default ([Microphone](#microphone)); not yet run from this repository's build.
+- Motion controls: the DualSense's sensors aim (the menu's Motion controls row turns them off; `HOS_PS5_GYRO=0` reports
+  none). On a PS5 Pro the sensors come on and a pad at rest reads 1 G on SDL's +Y; aiming in play not yet tried from
+  this repository's build.
+- Microphone (humming the ocarina): on ([Microphone](#microphone)); the port opens and closes on a PS5 Pro, a played ocarina
+  not yet tried from this repository's build.
 - `RX_VK_FORCE_MESH_FALLBACK=1` (upstream's compute mesh path) ran out of memory in Link's house.
 - Preparing every shader before play (`hookshot_shaders.bin` beside `eboot.bin`, from `nx2/shader_census.py` on the PC) works and
   shows its progress, but its 4,128 compute programs alone go at ~1.3 a second.

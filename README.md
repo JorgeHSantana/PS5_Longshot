@@ -274,15 +274,18 @@ The DualSense of the user who started the title. By default the buttons sit wher
 | + | Options |
 | Sticks, stick clicks, D-pad | The same |
 
-Rumble goes to the controller. Motion controls and the touch pad's surface are not read. The menu's Controls tab can
+Rumble goes to the controller. The DualSense's motion sensors aim where the game uses motion (the menu's Controls tab,
+**Motion**, has **Motion controls** to turn that off, and its sensitivity and inverts; `HOS_PS5_GYRO=0` in
+`longshot_env.txt` reports no sensor at all). The touch pad's surface is not read. The menu's Controls tab can
 move the buttons.
 
-**Microphone (off by default):** with a line `HOS_PS5_MIC=1` in `longshot_env.txt`, the game hears the DualSense's own
+**Microphone:** the game hears the DualSense's own
 microphone, the controller of the user who started the title, for the ocarina played by voice (hum, whistle or play an
 instrument near the controller, with the game's own microphone option on). The menu's Audio tab then lists it as
 "DualSense microphone" in the **Microphone** row. The controller's mute button cuts it: the game then hears silence,
 and what it had not read yet is dropped. The voice never leaves the console: nothing is recorded to a file or sent
-anywhere.
+anywhere. A line `HOS_PS5_MIC=0` in `longshot_env.txt` turns the microphone off altogether: the game
+is then told there is none.
 
 ## Mods
 

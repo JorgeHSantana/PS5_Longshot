@@ -1,6 +1,6 @@
 /* PS5: player 0's DualSense microphone for host/nn_audio_in.c: the ocarina played by voice (or humming), as Longshot does on
    a PC through SDL (host/hos_sdl.c). host/ps5/hos_sdl_ps5.c gives this file the console's calls (sceAudioIn, the user who
-   started the title, a thread, the log) and answers host/hos_sdl.h's hos_sdl_mic_* with it, with HOS_PS5_MIC=1 only;
+   started the title, a thread, the log) and answers host/hos_sdl.h's hos_sdl_mic_* with it, unless HOS_PS5_MIC=0;
    tests/test_ps5_microphone.py runs it on the PC with stand-ins for them. SPDX-License-Identifier: GPL-3.0-or-later.
 
    From Grapnel (github.com/morpheus302/PS5_Grapnel, host/posix/ps5_mic.h), where the ocarina was played by voice through it
@@ -60,7 +60,7 @@ typedef struct {
     int64_t (*now_ns)(void);
     void (*log)(const char *fmt, ...);
     const char *(*memory)(char *buf, size_t cap);   /* " (direct memory free: N MiB)" for a line of the log, or "" */
-    int enabled;                     /* HOS_PS5_MIC=1 */
+    int enabled;                     /* (not HOS_PS5_MIC=0) */
     int first_type;                  /* 1, or 0 with HOS_PS5_MIC_TYPE=0 */
 } HosPs5MicOps;
 
@@ -245,7 +245,7 @@ static int mic_prepare_locked(char *said, size_t cap) {
    memory is taken, as ProsperoCraft found it must be. Nothing with the switch off */
 static void hos_ps5_mic_prepare(const HosPs5MicOps *o) {
     if (!o->enabled) {
-        o->log("ps5: mic: off (HOS_PS5_MIC=1 lets the ocarina hear player 0's DualSense microphone): the game hears silence");
+        o->log("ps5: mic: off (HOS_PS5_MIC=0): the game is told there is no microphone");
         return;
     }
     char said[600] = "";
@@ -402,7 +402,7 @@ static void *hos_ps5_mic_open(const HosPs5MicOps *o, uint32_t id, int freq, int 
     char said[600] = "";
     if (!o->enabled) {
         pthread_mutex_lock(&hos_ps5_mic.mu);
-        snprintf(hos_ps5_mic.why, sizeof hos_ps5_mic.why, "no microphone on the console without HOS_PS5_MIC=1");
+        snprintf(hos_ps5_mic.why, sizeof hos_ps5_mic.why, "no microphone on the console with HOS_PS5_MIC=0");
         pthread_mutex_unlock(&hos_ps5_mic.mu);
         return NULL;
     }

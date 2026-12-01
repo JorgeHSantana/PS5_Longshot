@@ -3,7 +3,7 @@ stand-ins for sceAudioIn (a paced port that gives a counted ramp, as PS5_RetroAr
 Mihawk, GPL-3.0-or-later), the user, the controller and the log; and the sources read for what a run cannot show. No game, GPU
 or console. From Grapnel (github.com/morpheus302/PS5_Grapnel, tests/test_ps5_microphone.py):
 
-- HOS_PS5_MIC off: no device listed, every open refused, sceAudioIn never called;
+- HOS_PS5_MIC=0: no device listed, every open refused, sceAudioIn never called;
 - on: the service started once, the port made at the start (general type first, then voice chat, 48000 Hz, then 16000) and
   parked: nothing read before the game listens; one device listed, "DualSense microphone", while player 0 is there;
 - what the game reads is what the port gave, in order, never blocking; the ring keeps the newest second, the oldest dropped;
@@ -158,9 +158,9 @@ int main(void) {
     uint32_t ids[2];
     /* ---- off: nothing listed, nothing opened, no sceAudioIn call ---- */
     hos_ps5_mic_prepare(&ops);
-    CHECK(said("ps5: mic: off (HOS_PS5_MIC=1"));
+    CHECK(said("ps5: mic: off (HOS_PS5_MIC=0)"));
     CHECK(hos_ps5_mic_list(&ops, ids, ids_names, 2) == 0);
-    CHECK(!hos_ps5_mic_open(&ops, 0, 48000, 1, HOS_PS5_MIC_S16) && strstr(hos_ps5_mic_error(), "HOS_PS5_MIC=1"));
+    CHECK(!hos_ps5_mic_open(&ops, 0, 48000, 1, HOS_PS5_MIC_S16) && strstr(hos_ps5_mic_error(), "HOS_PS5_MIC=0"));
     CHECK(!init_calls && !open_calls && !thread_calls && !inputs());
 
     /* ---- on: the service once, the port at the start (general refused at 48000 here: voice chat at 48000), parked ---- */
@@ -402,10 +402,10 @@ def check_sources():
         need(call + "(" not in part, "hos_sdl_ps5.c's microphone part calls %s" % call)
     need("mihawk-99's PS5_RetroArch" in mic and "GPL-3.0-or-later" in mic and "PS5_Grapnel" in mic,
          "ps5_mic.h does not say what it comes from")
-    # ---- the switch: read by mic_ops at its first call (after longshot_env.txt), with the switches' rule; off by default;
+    # ---- the switch: read by mic_ops at its first call (after longshot_env.txt), with the switches' rule; on unless it is set off;
     # the port prepared right after the controllers ----
     ops = block(sdl, "static const HosPs5MicOps *mic_ops(void) {")
-    need('env_on("HOS_PS5_MIC")' in ops and sdl.count('"HOS_PS5_MIC"') == 1, "the switch is not read once, in mic_ops")
+    need('env_on_or("HOS_PS5_MIC", 1)' in ops and sdl.count('"HOS_PS5_MIC"') == 1, "the switch is not read once, in mic_ops")
     init = block(sdl, "int hos_sdl_init(uint32_t subsystems) {")
     need(0 <= init.find("pad_open()") < init.find("mic_start()"), "the microphone is not prepared after the controllers")
     need(sdl.count("mic_start()") == 1 and "hos_ps5_mic_prepare(mic_ops());" in block(sdl, "static void mic_start(void) {"),
@@ -437,9 +437,9 @@ def check_sources():
         body = block(win32, marker)
         need(0 <= body.find("hos_ps5_mic_end();") < body.index("sceSystemServiceLoadExec("),
              "%s does not end the microphone before LoadExec" % marker)
-    # ---- the docs name the switch, off by default ----
-    need("HOS_PS5_MIC=1" in readme and "longshot_env.txt" in readme, "README.md does not say how the microphone is turned on")
-    need("HOS_PS5_MIC=1" in docs and "PS5_RetroArch" in docs and "PS5_Grapnel" in docs,
+    # ---- the docs name the switch, which turns it off ----
+    need("HOS_PS5_MIC=0" in readme and "longshot_env.txt" in readme, "README.md does not say how the microphone is turned off")
+    need("HOS_PS5_MIC=0" in docs and "PS5_RetroArch" in docs and "PS5_Grapnel" in docs,
          "docs/PS5.md does not say what the microphone is and whose the code is")
 
 

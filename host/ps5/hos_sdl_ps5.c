@@ -3,14 +3,15 @@
    DualSense of the user who started the title (scePad, host/ps5/platform.c), and the sound is the system user's main
    port (sceAudioOut, 48 kHz stereo 16-bit). Everything that reads these (host/posix/display_sdl.c, host/pad_sdl.c,
    win32_posix.c's waveOut) is the Linux build's, unchanged. No keyboard or mouse on the console here; the microphone is
-   that DualSense's, with HOS_PS5_MIC=1 (host/ps5/ps5_mic.h).
+   that DualSense's (host/ps5/ps5_mic.h; HOS_PS5_MIC=0: none).
 
    HOS_PS5_DISPLAY=<width>x<height>: the display mode (3840x2160, 2560x1440 or 1920x1080; default 1920x1080, the size
    the renderer's default output 2048x1152 is closest to). The 59.94 Hz mode of that size is taken: the game paces to
    60.
 
-   HOS_PS5_MIC=1 (in longshot_env.txt): the ocarina hears player 0's DualSense microphone (sceAudioIn). Off by default:
-   the game is told there is no microphone, as before, and nothing calls sceAudioIn. */
+   The ocarina hears player 0's DualSense microphone (sceAudioIn): on, as the controller has its own mute button, which
+   gives the game silence. HOS_PS5_MIC=0 (in longshot_env.txt): the game is told there is no microphone and nothing calls
+   sceAudioIn. */
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
 
@@ -30,7 +31,7 @@ int hos_sdl_load(void) { return 3; }   /* (SDL3's numbering for everything below
 static void mic_start(void);
 int hos_sdl_init(uint32_t subsystems) {
     static int pads;
-    /* (the microphone's port right after the controllers: early, before the game's memory is taken; HOS_PS5_MIC=1 only) */
+    /* (the microphone's port right after the controllers: early, before the game's memory is taken; not with HOS_PS5_MIC=0) */
     if ((subsystems & HOS_SDL_GAMEPAD) && !pads) pads = 1, pad_open(), mic_start();
     return 1;
 }
@@ -229,12 +230,13 @@ void *hos_sdl_hid_open(const char *path) { (void)path; return NULL; }
 int hos_sdl_hid_write(void *hid, const void *data, int size) { (void)hid, (void)data, (void)size; return -1; }
 void hos_sdl_hid_close(void *hid) { (void)hid; }
 
-/* ---- the microphone: player 0's DualSense's, through sceAudioIn, with HOS_PS5_MIC=1 (host/nn_audio_in.c's streams: the
+/* ---- the microphone: player 0's DualSense's, through sceAudioIn (host/nn_audio_in.c's streams: the
    ocarina played by voice or humming). host/ps5/ps5_mic.h (GPL-3.0-or-later; from Grapnel, after mihawk-99's PS5_RetroArch)
    does the work; here are the console's calls it is given. The list has one microphone, "DualSense microphone", while
    player 0's controller is there; the default (id 0) is the same one, so the menu's Microphone row works as on a PC.
-   Without the switch the game is told there is none, as before, and nothing calls sceAudioIn: only the module comes in
-   with the title's other system modules (ps5/stubs/audio_in_link_stub.c). The switch is read at the first call, from
+   On unless HOS_PS5_MIC=0: the controller's own mute button gives the game silence. With HOS_PS5_MIC=0 the game is told
+   there is none and nothing calls sceAudioIn: only the module comes in with the title's other system modules
+   (ps5/stubs/audio_in_link_stub.c). The switch is read at the first call, from
    hos_sdl_init's controllers (after longshot_env.txt is read) or the game's first microphone. HOS_PS5_MIC_TYPE=0: the
    voice-chat port type tried before the general one ---- */
 int sceAudioInInit(void);
@@ -279,7 +281,7 @@ static const HosPs5MicOps *mic_ops(void) {
     if (!made) {
         const char *type = getenv("HOS_PS5_MIC_TYPE");
         o = (HosPs5MicOps){sceAudioInInit, sceAudioInOpen, sceAudioInInput, sceAudioInGetSilentState, sceAudioInClose, mic_user,
-                           mic_player, mic_thread, mic_now_ns, hos_log, mic_memory, env_on("HOS_PS5_MIC"),
+                           mic_player, mic_thread, mic_now_ns, hos_log, mic_memory, env_on_or("HOS_PS5_MIC", 1),
                            !(type && type[0] == '0')};
         made = 1;
     }
