@@ -158,7 +158,9 @@ printf '%s\0' "${radv_link_inputs[@]}"
         return arg
 
     # ---- what the translation reads of the repository (dev lift --repo: host/ and game/), and the lists' sources ----
-    for rel in tracked("host", "game", "builder/rt", "assets/longshot.png", "assets/pipeline_states", "LICENSE"):
+    # (and what the button prompts are drawn from: shader_lists.py)
+    for rel in tracked("host", "game", "builder/rt", "assets/longshot.png", "assets/pipeline_states", "assets/prompt_faces",
+                       "third_party/kenney_input", "third_party/kenney_input_keyboard", "LICENSE"):
         if "/tests/" in rel:
             continue
         copy(os.path.join(ROOT, rel), os.path.join(kit, "src", rel))
@@ -168,7 +170,8 @@ printf '%s\0' "${radv_link_inputs[@]}"
     for d in (os.path.join("gpu", "vk"), "third_party"):
         os.makedirs(os.path.join(kit, "src", d), exist_ok=True)
         with open(os.path.join(kit, "src", d, "README.md"), "w") as f:
-            f.write("Empty in the PS5 kit: the console's renderer is compiled already (obj/), and the translation reads host/ and game/.\n")
+            f.write("In the PS5 kit this folder has only what the player's build reads (third_party: the fonts the button prompts are "
+                    "drawn from): the console's renderer is compiled already (obj/), and the translation reads host/ and game/.\n")
 
     # ---- the title folder's own files ----
     for n in os.listdir(os.path.join(ROOT, "ps5", "sce_sys")):
