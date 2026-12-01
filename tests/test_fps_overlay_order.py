@@ -28,12 +28,14 @@ def main():
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
 #include <string>
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); std::exit(1); } } while (0)
 using VkCommandBuffer = int;
 struct { bool show_fps = false; } opts;
 std::atomic<bool> open_now{false}, startup_on{false};
 std::string calls;
+std::mutex ui_record_mu;   // (vk_menu.cpp's: one Dear ImGui frame at a time)
 bool can_draw = true;
 float ease_step = 0;
 int64_t prof_now() { return 1000; }

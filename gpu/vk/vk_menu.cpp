@@ -5964,7 +5964,13 @@ void menu_rumble_tick() {
     if (was >= 0 && opts.rumble != was && menu_is_open() && host && host->rumble_test) host->rumble_test();
     was = opts.rumble;
 }
+// (Dear ImGui's frame, from its NewFrame to its draw data in the command buffer, is one thread's at a time: menu_record is the
+// presenting thread's (frame generation's display thread when frames are made) and menu_record_image, with RX_VK_SHOT_MENU,
+// the replay thread's. Together they wrote one vertex buffer: on a PS5 Pro a test run with the menu open stopped in
+// ImGui_ImplVulkan_RenderDrawData's copy, a write past the buffer's mapping, at the 4th and the 11th change of a row)
+static std::mutex ui_record_mu;
 void menu_record(VkCommandBuffer cmd, uint32_t index, uint32_t w, uint32_t h, int colour_vision) {
+    std::lock_guard ui_lk(ui_record_mu);
     const bool start = startup_on.load(std::memory_order_acquire);
     const bool fps = opts.show_fps && !start;   // (no game frames yet: not "0 FPS" over the start-up screen)
     const bool open = open_now.load(std::memory_order_relaxed);
@@ -5998,6 +6004,7 @@ void menu_record(VkCommandBuffer cmd, uint32_t index, uint32_t w, uint32_t h, in
 }
 
 void menu_record_image(VkCommandBuffer cmd, VkImage image, VkImageView view, uint32_t w, uint32_t h) {
+    std::lock_guard ui_lk(ui_record_mu);
     const bool open = open_now.load(std::memory_order_relaxed);
     const bool fps = opts.show_fps && !startup_on.load(std::memory_order_acquire);
     if (!open && !fps) return;
