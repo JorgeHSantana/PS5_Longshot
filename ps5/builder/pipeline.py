@@ -6,7 +6,7 @@ The kit (ps5/builder/make_kit.py) holds everything of the title that is not made
 adds the game's part, on this PC and from the player's own copy:
 
   1. the game's program is read out of the game file (its exefs: about 50 MB, not the game's 25 GB) and laid out as
-     the image the title loads (longshot-builder image);
+     the image the title loads (longshot-builder dev image);
   2. it is translated to LLVM IR for the console's guest window (longshot-builder dev lift, the kit's LIFT options);
   3. the IR is compiled for the console (clang);
   4. it is linked with the kit's objects and libraries, the game's Rust among them (ld.lld), and made the console's
@@ -153,7 +153,7 @@ def read_game(kit, work, game, builder):
         return lift_dir
     os.makedirs(lift_dir, exist_ok=True)
     # (--out: the game folder a PC build would make; here only where the builder keeps its lock)
-    run([builder, "image", "--game", game, "--work", lift_dir, "--out", os.path.join(work, "pc-out"), "--root",
+    run([builder, "dev", "image", "--game", game, "--work", lift_dir, "--out", os.path.join(work, "pc-out"), "--root",
          os.path.join(kit, "src")], env=builder_env(), what="reading the game file")
     if not os.path.exists(image) or not os.path.exists(os.path.join(lift_dir, "exefs", "main")):
         raise Stop("the game file gave no program (exefs/main) or no image: is it the supported game and version?")
