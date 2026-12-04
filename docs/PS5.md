@@ -74,8 +74,12 @@ together.
       cause is under "Open questions"
 - [x] Frame generation: [PS5_MihawkGen](https://github.com/mihawk-99/PS5_MihawkGen) makes the frames between the game's (below)
 - [x] Stalls of 1.8 s in play: the test tools' own (below), none in a player's run
-- [ ] Frame rate in play: 33-40 fps in Kokiri Forest where the PC build is GPU-bound at 60 (shown at twice that with frame
-      generation)
+- [ ] Frame rate in play: **47.4 fps** in Kokiri Forest on a PS5 Pro (the render thread and the renderer at -O3; 39.8 before
+      them), where the PC build is GPU-bound at 60 (shown at twice that with frame generation). The frame is the CPU's, not
+      the GPU's there: the GPU is idle about half of each frame (8.9 ms of GPU time in a 21 ms frame), and the ~20 ms it waits
+      on is shared by the replay (20 ms: draw 14 ms, descriptors 5 ms) and the game's own serial work (a chain of ~10 guest
+      threads that hand off at job barriers, ~20.6 ms a frame), which overlap. The console's 13 cores are mostly idle: the
+      next work is cutting the replay's per-draw path and the game's serial CPU work
 - [ ] A scene's first frames: 0.3-0.6 s, 3 s where its shaders are met for the first time
 - [ ] Memory: Hyrule Castle Town ran out on arrival with textures of up to 1024 texels (two runs of three); the console's
       default is 512 (`RX_VK_TEX_MAX_DIM`), where the town plays with 180-500 MiB of 13.2 GB free and a few shaders still
@@ -158,12 +162,29 @@ in `gpu/vk/lsfg`. Each folder's `PROVENANCE.md` has the revisions and what was c
 
 ## Threaded rendering
 
-On the console the Threaded rendering row's Auto (the default) and On are the recorder thread alone (`RX_VK_RECORDER=thread`): the replay's
-commands go to the driver from a thread of their own, while the replay itself stays on the game's thread. The row never
-starts the render thread there (`RX_VK_ASYNC=1` still does, for testing): the buffer pools have no mirrors on the
-console, so a replay behind the game reads memory the game has moved on from, and with it a base PS5 hung. Off is the replay's commands on the game's
-thread, as before; a run Auto holds unsafe (`RX_VK_CAPTURE=0`, `RX_VK_LOW_SPEC`, a dump, a benchmark) is Off too.
-A change applies after a restart. `RX_VK_DESC_POOL_DIV` stays at the console's 8 and `RX_VK_RECORDER_OWN` stays off.
+On the console the Threaded rendering row follows the console's kind, which it reads once through the Neo mode calls a
+title may make (`sceKernelHasNeoMode`, `sceKernelIsNeoMode`: `host/ps5/platform.c` `platform_is_pro`, given to the
+renderer as `MkwVkHost.console_pro`; `sceKernelGetHwModelName` names the model but is `libkernel_sys`'s, which a title
+does not load).
+
+- **A PS5 Pro:** Auto (the default) and On are the render thread **and** the recorder thread (`RX_VK_RECORDER=thread`): the
+  replay runs a frame ahead on a thread of its own while the game builds the next, and a recorder thread makes the driver's
+  calls. The render thread reads the buffer pools from behind the game, which have no mirrors on the console; the Pro keeps
+  those reads right, and it is where the thread was measured (39.8 fps without it, 45.9 with it, in Kokiri Forest, below).
+- **A base PS5, or one whose model did not read:** Auto and On are the recorder thread alone: the render thread is left
+  off, because it was what hung a base PS5 in #40's tests. Off is the replay's commands on the game's thread, as before.
+
+A run Auto holds unsafe (`RX_VK_CAPTURE=0`, `RX_VK_LOW_SPEC`, a dump, a benchmark) keeps the render thread off on both
+consoles: there is no capture behind a replay. `RX_VK_ASYNC` still forces the render thread on or off for a test, over the
+row. A change applies after a restart. `RX_VK_DESC_POOL_DIV` stays at the console's 8 and `RX_VK_RECORDER_OWN` stays off.
+
+Measured on the PS5 Pro with this split (Kokiri Forest after loading the save, standing still, 1080p, frame generation off
+so the game is not capped, 100 s to 200 s runs): the game at **39.8 fps** with the recorder thread alone (the replay 19.7 ms
+a frame; the GPU 8.9 ms) and **45.9 to 46.5 fps** with the render thread and the recorder thread (the replay 21.4 ms a
+frame; the GPU 8.9 ms); the frame waits on the CPU either way. Present intervals tightened with it: the 22-30 ms bucket fell
+from ~196 of every 200 presents to ~90, the 17.8-22 ms bucket rising from 0 to ~135. No fault in either, and 200 s at
+46 fps with no fault. The Vulkan back end at `-O3` (`ps5/build.py`), which the replay is once the render thread runs,
+adds a little more: 47.2 to 47.4 fps (two 150 s runs). `docs/tested/2026-12-03-ps5-pro-render-thread.md` has the runs.
 
 Measured on the PS5 Pro (Kokiri Forest after loading the save, 1080p, MihawkGen 2x, two runs each, alternated, the
 recorder thread with `RX_VK_RECORDER_OWN=1` and `RX_VK_DESC_POOL_DIV=4`, as #40's report): the game at 34.7 to 35.1 fps
@@ -171,12 +192,13 @@ either way; the replay's time a frame 22.6 and 23.4 ms without, 19.7 and 20.2 wi
 140 MiB less free memory (the most of that the descriptor pools' 4, not taken here); no faults or late frames. On a base
 PS5, #40 reports 21 to 22 fps going to 25 to 28 with those settings at 1920x1080 and 120 Hz.
 
-The recorder thread alone with the console's defaults, which is what Auto runs (PS5 Pro, Kokiri Forest after loading
-the save, standing still, 1080p, frame generation off so the game is not capped, two runs each, alternated, 150 s):
-the game at 30.0 and 30.8 fps without it, 32.9 and 32.9 with it; the replay's time a frame 28.5 and 27.6 ms against
-25.1 and 25.1; the least free memory 3,834 and 3,734 MiB against 3,809 and 3,795; no faults. The recorder ran about
-16,200 packets a frame and was busy about 4.2 ms of each. Not yet measured: a base PS5 with this build, Hyrule Castle
-Town, and a session longer than 160 s.
+The recorder thread alone with the console's defaults, as Auto ran on the console before the render thread was safe there
+(PS5 Pro, Kokiri Forest after loading the save, standing still, 1080p, frame generation off so the game is not capped, two
+runs each, alternated, 150 s): the game at 30.0 and 30.8 fps without it, 32.9 and 32.9 with it; the replay's time a frame
+28.5 and 27.6 ms against 25.1 and 25.1; the least free memory 3,834 and 3,734 MiB against 3,809 and 3,795; no faults. The
+recorder ran about 16,200 packets a frame and was busy about 4.2 ms of each. A base PS5, which the render thread is still
+left off on, runs Auto as the recorder thread alone (not yet measured with this build, nor Hyrule Castle Town, nor a
+session longer than 160 s).
 
 ## Microphone
 
