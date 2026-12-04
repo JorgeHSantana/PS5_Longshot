@@ -73,6 +73,7 @@ VkBuffer zero_buffer{}; VmaAllocation zero_alloc{};
 VkDescriptorPool make_pool(uint32_t=0) { return handle<VkDescriptorPool>(); }
 uint32_t pool_shift_first() { return 1; }   // (RX_VK_DESC_POOL_GROW: a slot's first pool half size)
 std::atomic<uint64_t> pools_grown{0};
+void draw_overhead_lean_begin_recording() {}
 void mesh_conv_begin_recording() {}   // (vk_draw.cpp: RX_VK_MESH_CONV read for the recording)
 VKAPI_ATTR VkResult VKAPI_CALL vkResetDescriptorPool(VkDevice,VkDescriptorPool,VkDescriptorPoolResetFlags) { return VK_SUCCESS; }
 VKAPI_ATTR void VKAPI_CALL vkDestroyDescriptorPool(VkDevice,VkDescriptorPool,const VkAllocationCallbacks*) {}
