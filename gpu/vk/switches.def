@@ -818,6 +818,7 @@ SW(RX_VK_UPSCALE, player, int, "the upscaling filter row", "Chooses the upscalin
 SW(RX_VK_UPSCALE_DECLINE, diag, int, "off", "A test: every <n>-th gameplay upscale on a GPU that leaves the game's network out is taken as one no engine drew, so its stretch is seen.")
 SW(RX_VK_UPSCALE_GOV_CYCLE, diag, int, "off: by the GPU's load", "PS5, a test: with the Upscaler or the Resolution mode at Auto, the next rung of their ladder every <n> windows of 120 frames, round and round.")
 SW(RX_VK_UPSCALE_GOV_FPS, tune, int, "40", "PS5: the frame rate under which the upscaler by the load goes a rung down; it goes back up a quarter above it.")
+SW(RX_VK_UPSCALE_GOV_GPU, tune, int, "40", "PS5: the GPU's busy time, in percent of the frame's, under which the upscaler by the load does not go a rung down: the CPU holds the frame rate there.")
 SW(RX_VK_UPSCALE_GOV_ROOM_MB, tune, int, "400", "PS5: the free direct memory, in MiB, under which the upscaler by the load does not go a rung up.")
 SW(RX_VK_UPSCALE_LOD_BIAS, kill, bool, "on (upscalers add a texture LOD bias for their render share)", "0 turns off the extra texture LOD bias added for DLSS, FSR 3.1, FSR 4 and XeSS.")
 SW(RX_VK_UPSCALE_LOG, diag, bool, "off", "Logs once the upscale filter's mode, sharpness, source, crop and destination sizes.")

@@ -4934,6 +4934,7 @@ void menu_upscale_gov_tick(double gpu_ms, double draws, double fps) {
     static const int cycle = env_int("RX_VK_UPSCALE_GOV_CYCLE", 0);
     static const uint64_t room_line = (uint64_t)env_int("RX_VK_UPSCALE_GOV_ROOM_MB", 400) << 20;
     static const float low_fps = (float)env_int("RX_VK_UPSCALE_GOV_FPS", 40);
+    static const float gpu_line = (float)env_int("RX_VK_UPSCALE_GOV_GPU", (int)(ug::kGpuShare * 100 + 0.5f)) / 100.0f;
     static ug::Gov g;
     static int windows = 0;
     std::lock_guard lk(menu_mu);
@@ -4951,7 +4952,15 @@ void menu_upscale_gov_tick(double gpu_ms, double draws, double fps) {
     const uint64_t room = hos_ps5_direct_room();
     const float frame_ms = (float)(1000.0 / fps);
     windows++;
-    if (cycle > 0) {
+    // (the first window in play of a start: from the top of the ladder, the best engine that runs here, whatever rung the
+    // file was saved at. What a heavy place took down stayed down at the next starts too, in a place whose frame rate never
+    // passes the line to go back up: a PS5 Pro, 2026-12-01, two starts at the plain stretch with no step)
+    static bool begun = false;
+    const bool fresh = !begun;
+    begun = true;
+    if (fresh) {
+        g = ug::Gov{};
+    } else if (cycle > 0) {
         if (windows % cycle == 0) g.rung = (g.rung + 1) % n;
     } else {
         // (the line: 40 fps, RX_VK_UPSCALE_GOV_FPS=<n> another; under a cap, upscale_gov.h step)
@@ -4960,6 +4969,8 @@ void menu_upscale_gov_tick(double gpu_ms, double draws, double fps) {
         in.fps = (float)fps, in.draws = (float)draws, in.low_fps = low_fps, in.cap_fps = target > 0 ? (float)(1000.0 / target) : 0.0f;
         in.room_ok = room >= room_line, in.skip_to = ug::next_engine(l, n, g.rung);
         in.need = l[g.rung].up == ur::OFF ? ug::kGainStretch : ug::kGain;
+        // (the GPU's busy time over the frame's: under gpu_line the CPU holds the frame rate, and no step down is taken)
+        in.gpu_share = frame_ms > 0 ? (float)(gpu_ms / frame_ms) : 1.0f, in.gpu_line = gpu_line;
         g = ug::step(g, n, in);
     }
     if (g.rung >= n) g.rung = n - 1;
@@ -4974,7 +4985,8 @@ void menu_upscale_gov_tick(double gpu_ms, double draws, double fps) {
     menu_refresh = true;
     logf("vk: the upscaler by the load: rung %d of %d, %s at %d%% (from rung %d): %.1f fps, the GPU at %.1f ms of a %.1f ms frame, "
          "%llu MiB free%s", g.rung, n, name[std::clamp(opts.dlss, 0, ur::kUpscalers - 1)], ur::percent(opts.resolution), at, fps,
-         gpu_ms, frame_ms, (unsigned long long)(room >> 20), g.blocked == ug::kBlocked ? "; the step down bought nothing" : "");
+         gpu_ms, frame_ms, (unsigned long long)(room >> 20),
+         fresh ? "; a new start, from the top of the ladder" : g.blocked == ug::kBlocked ? "; the step down bought nothing" : "");
     save();
 #else
     (void)gpu_ms, (void)draws, (void)fps;
