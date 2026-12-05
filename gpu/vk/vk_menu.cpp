@@ -4768,6 +4768,13 @@ bool fps_take(int64_t now, int64_t shown, int64_t game, int64_t* next, int64_t* 
 // inside menu_tick's frame on the same thread does not lock itself out
 std::recursive_mutex menu_mu;
 
+/// (PS5 tree) Whether the render size steps by itself in play: the Resolution mode at Auto, where the upscale governor
+/// (menu_upscale_gov_tick) walks its ladder. The official tree's is its Render resolution = Auto row (the host's DRS)
+bool menu_render_resolution_auto() {
+    std::lock_guard lk(menu_mu);
+    return opts.mode_auto != 0;
+}
+
 // The native window was rebuilt after Yes. The next valid stock frame supplies the running size.
 static void menu_output_rebuilt(uint32_t width, uint32_t height) {
     const Out saved_custom = custom_output;
