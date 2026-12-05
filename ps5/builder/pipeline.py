@@ -6,7 +6,7 @@ The kit (ps5/builder/make_kit.py) holds everything of the title that is not made
 adds the game's part, on this PC and from the player's own copy:
 
   1. the game's program is read out of the game file (its exefs: about 50 MB, not the game's 25 GB) and laid out as
-     the image the title loads (longshot-builder image);
+     the image the title loads (longshot-builder dev image);
   2. it is translated to LLVM IR for the console's guest window (longshot-builder dev lift, the kit's LIFT options);
   3. the IR is compiled for the console (clang);
   4. it is linked with the kit's objects and libraries, the game's Rust among them (ld.lld), and made the console's
@@ -153,7 +153,7 @@ def read_game(kit, work, game, builder):
         return lift_dir
     os.makedirs(lift_dir, exist_ok=True)
     # (--out: the game folder a PC build would make; here only where the builder keeps its lock)
-    run([builder, "image", "--game", game, "--work", lift_dir, "--out", os.path.join(work, "pc-out"), "--root",
+    run([builder, "dev", "image", "--game", game, "--work", lift_dir, "--out", os.path.join(work, "pc-out"), "--root",
          os.path.join(kit, "src")], env=builder_env(), what="reading the game file")
     if not os.path.exists(image) or not os.path.exists(os.path.join(lift_dir, "exefs", "main")):
         raise Stop("the game file gave no program (exefs/main) or no image: is it the supported game and version?")
@@ -355,9 +355,9 @@ def link(kit, info, work, objects, lld, nm):
     with open(os.path.join(out, "local.map"), "w") as f:
         f.write("{\n    local:\n" + "".join("        %s;\n" % n for n in info.get("local_symbols", [
             "fnmatch", "isatty", "pthread_setname_np", "timegm", "syscall", "pipe2", "accept4", "posix_fadvise", "getpwuid",
-            "umask"])) + "};\n")
+            "umask", "clock_gettime"])) + "};\n")   # (ps5/tools/link.sh's list: tests/test_ps5_local_symbols.py holds the two together)
     elf = os.path.join(out, "llvm-pie.elf")
-    stubs = [os.path.join(kit, "lib", "stubs", n) for n in ("libSceAgc.so", "libSceAgcDriver.so")]
+    stubs = [os.path.join(kit, "lib", "stubs", n) for n in ("libSceAgc.so", "libSceAgcDriver.so", "libSceAudioIn.so")]
     sdk_lib = os.path.join(kit, "sdk", "target", "lib")
     args = (["-m", "elf_x86_64", "-pie", "--eh-frame-hdr", "-z", "max-page-size=0x4000", "-mllvm", "-emulated-tls"] +
             [place(a) for a in lk["script"]] + [place(a) for a in lk["flags"]] +
@@ -400,6 +400,7 @@ def title(kit, info, work, elf, native, out, model):
     new = os.path.join(work, "eboot.elf.new")
     run([native, "link", "--in", elf, "--out", new, "--stub-dir", stub_dir,
          "--stub", os.path.join(kit, "lib", "stubs", "libSceAgc.so"), "--stub", os.path.join(kit, "lib", "stubs", "libSceAgcDriver.so"),
+         "--stub", os.path.join(kit, "lib", "stubs", "libSceAudioIn.so"),
          "--module-sdk", "0x02000009", "--companion-sdk", "0x08050001", "--file-name", "eboot.elf"], what="the console's executable")
     run([native, "self", "--sign", "--in", new, "--out", os.path.join(app, "eboot.bin"), "--magic", "0x1D3D154F"], what="signing")
     run([native, "self", "--inspect", "--file", os.path.join(app, "eboot.bin")], what="the check of eboot.bin")

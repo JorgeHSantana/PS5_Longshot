@@ -80,7 +80,8 @@ VMA `v3.3.0`.
 - `host/posix/win32_posix.c`: a new thread takes the process's affinity through `scePthreadSetaffinity`.
 - `host/ps5/win32_ps5.h`: a small `std::atomic_ref`, which the SDK's C++ library lacks and Longshot's back end uses.
 - `host/ps5/hos_sdl_ps5.c`: stand-ins for the calls `hos_sdl.h` gained (text input, clipboard, Steam pads).
-- The game is looked for in `/data/eglantineps5/roms` first, under the name the dump has.
+- The game is looked for as `/data/longshot/oot.nup` first, then in the emulators' folders (`/data/eglantineps5/roms`
+  under the name the dump has or as `oot.nup`, `/data/lichii/roms/oot/oot.nup`, `/data/prosperoeden/roms/oot/oot.nup`).
 
 ## Building
 
@@ -141,3 +142,10 @@ Notes from the PS5_Hookshot build on this console:
 
 - No game files, keys or built titles in this repository: everything a build makes comes from the game copy.
 - Longshot is GPL-3.0 (see `LICENSE`); the port keeps that licence.
+
+## CJK menu fonts
+
+PS5 titles do not have `%WINDIR%\Fonts` or `/usr/share/fonts`, so Chinese, Japanese, and Korean menu strings fall back to missing-glyph boxes unless a user-supplied CJK font is placed alongside the title.
+
+To enable full CJK glyphs on PS5 without shipping copyrighted font binaries, copy an open-source CJK font (such as `NotoSansCJK-Regular.ttc`) or your system font (`msyh.ttc`, `msjh.ttc`, `YuGothM.ttc`, `meiryo.ttc`, `malgun.ttf`) into `/data/homebrew/<TITLE_ID>/fonts/` (or `w/Fonts/`), which mounts at `/app0/fonts/` and `/app0/w/Fonts/` at runtime.
+

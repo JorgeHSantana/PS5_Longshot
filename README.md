@@ -1,3 +1,11 @@
+<!-- unleashedapi -->
+<p align="center">
+  <a href="https://unleashedapi.com/r/b2b870523243011344fc14100d53555f?utm_source=github&utm_medium=readme&utm_campaign=heydemoura&utm_content=longshotps5">
+    <img src="https://raw.githubusercontent.com/StonedModder/unleashedapi/main/assets/banner.png" alt="UnleashedAPI — uncensored [OI]-compatible AI API. Free to start." width="100%">
+  </a><br>
+  <a href="https://unleashedapi.com/r/b2b870523243011344fc14100d53555f?utm_source=github&utm_medium=readme&utm_campaign=heydemoura&utm_content=longshotps5"><strong>UnleashedAPI</strong></a> — modelos sin censura, API compatible con [OI]. Empieza gratis.
+</p>
+
 <h1 align="center">
   <br>
   <a>
@@ -142,9 +150,9 @@ share it.**
 1. Copy the whole **`LGSH00001`** folder to **`/data/homebrew/`** on the console, so that it is
    `/data/homebrew/LGSH00001`. Either type the console's address in the builder and press **Send to PS5**, or copy it
    with any FTP program.
-2. Copy your game file to the console as **`/data/eglantineps5/roms/oot.nup`** (make the folders if they are not
-   there). It is 25 GB: this is the long copy. A file already there for another program, under
-   `/data/lichii/roms/oot/oot.nup`, is found too.
+2. Copy your game file to the console as **`/data/longshot/oot.nup`** (make the folder if it is not
+   there). It is 25 GB: this is the long copy. A file already on the console for an emulator, in
+   `/data/eglantineps5/roms` or as `/data/lichii/roms/oot/oot.nup`, is found too.
 3. Start **Longshot** from the console's home screen, or from your homebrew launcher.
 
 The first visit to each place stutters while its shaders are made; they are kept, and later visits are smooth.
@@ -209,7 +217,7 @@ network. The title on the console does not look for updates.
 
 ### If something goes wrong
 
-- **The build stops in "Translating it to C" or "Compiling for the console" with no clear error:** it ran out of
+- **The build stops in "Translating the game's code" or "Compiling for the console" with no clear error:** it ran out of
   memory. Close other programs and set **Memory to use** lower (2 GB is the least), then Build again: it goes on from
   where it stopped.
 - **"the game file gave no program":** the file is not the supported game and version, or is not a `.nup`.
@@ -249,8 +257,8 @@ or opens a page, Cross (the Switch's B) goes back or closes the menu.
 | **Volume**, **Text speed**, **Field of view**, **Camera** rows | The game's own; nothing console-specific. |
 
 **What does not apply:** NVIDIA DLSS, AMD FSR 4, Intel XeSS, NVIDIA Reflex and AMD Anti-Lag (PC graphics cards'),
-Fullscreen and V-Sync (the console has one display mode at a time), the keyboard and mouse rows, the microphone, motion
-controls (the DualSense's sensors are not read yet) and the Discord status.
+Fullscreen and V-Sync (the console has one display mode at a time), the keyboard and mouse rows, the microphone unless
+it is turned on ([Controls](#controls)), motion controls (the DualSense's sensors are not read yet) and the Discord status.
 
 Your choices are saved in `longshot_options.ini` in the title's folder on the console
 ([Where the files go](#where-the-files-go)). To go back to the defaults, delete that file.
@@ -274,8 +282,18 @@ The DualSense of the user who started the title. By default the buttons sit wher
 | + | Options |
 | Sticks, stick clicks, D-pad | The same |
 
-Rumble goes to the controller. Motion controls, the touch pad's surface and the microphone are not read. The menu's
-Controls tab can move the buttons.
+Rumble goes to the controller. The DualSense's motion sensors aim where the game uses motion (the menu's Controls tab,
+**Motion**, has **Motion controls** to turn that off, and its sensitivity and inverts; `HOS_PS5_GYRO=0` in
+`longshot_env.txt` reports no sensor at all). The touch pad's surface is not read. The menu's Controls tab can
+move the buttons.
+
+**Microphone:** the game hears the DualSense's own
+microphone, the controller of the user who started the title, for the ocarina played by voice (hum, whistle or play an
+instrument near the controller, with the game's own microphone option on). The menu's Audio tab then lists it as
+"DualSense microphone" in the **Microphone** row. The controller's mute button cuts it: the game then hears silence,
+and what it had not read yet is dropped. The voice never leaves the console: nothing is recorded to a file or sent
+anywhere. A line `HOS_PS5_MIC=0` in `longshot_env.txt` turns the microphone off altogether: the game
+is then told there is none.
 
 ## Mods
 
@@ -649,7 +667,7 @@ A movie whose pictures take longer to decode than the time between them is shown
 has moved on: on a slow CPU the opening used to drop most of its pictures. How fast the decoder is counts from its recent
 pictures, so a slow first picture does not stop a decoder that keeps up from catching up later, and catching up takes at
 most one picture's time in a frame. With a decoder slower than the movie, the picture can fall behind the sound.
-`HOS_VIDEO_NO_CATCHUP=1` skips nothing. Each picture is waited for for about a tenth of a second
+`HOS_VIDEO_NO_CATCHUP=1` skips nothing. Each picture is waited for about a tenth of a second
 (`HOS_VIDEO_ACQUIRE_TRIES=1`: a count of sleeps instead of the clock). After a movie stops or is flushed, and nothing new
 has been submitted, there is no wait. The first picture can still be black on some PCs; why is not known yet.
 

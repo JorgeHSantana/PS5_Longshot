@@ -336,9 +336,8 @@ void hos_crash_record_fatal(const uint64_t *guest_registers, const char *reason)
     hos_crash_record_write(&context);
 }
 
-/* Before log rotation, so recovery reads the last run rather than this run's
-   new log. hos_game_path_a also understands the installed bin/ layout. */
-void hos_crash_record_prepare(const char *log_path) {
+/* hos_game_path_a also understands the installed bin/ layout. */
+static void crash_record_prepare(const char *log_path, int recover_only) {
     char path[4096];
     DWORD n = hos_game_path_a(path, sizeof path);
     if (!n || n >= sizeof path) return;
@@ -350,8 +349,11 @@ void hos_crash_record_prepare(const char *log_path) {
         if (n + sizeof "diagnostics" > sizeof path) return;
         memcpy(path+n, "diagnostics", sizeof "diagnostics");
     }
-    hos_crash_record_start(path, hos_version(), log_path);
+    if (recover_only) hos_crash_record_recover(path);
+    else hos_crash_record_start(path, hos_version(), log_path);
 }
+void hos_crash_record_recover_previous(void) { crash_record_prepare(NULL, 1); }
+void hos_crash_record_prepare(const char *log_path) { crash_record_prepare(log_path, 0); }
 
 #ifdef _WIN32
 /* (longshot) The x64 stack walks below (the crash report's, HOS_SAMPLE's and HOS_SAMPLE_ALL's) go one frame at a time
@@ -462,6 +464,31 @@ static LONG WINAPI report_crash(EXCEPTION_POINTERS *info) {
             n += snprintf(hb + n, sizeof hb - n, " %s+%#llx", mb ? mb + 1 : mn, (unsigned long long)off);
         }
         hos_log("%s", hb);
+    }
+#endif
+#ifdef __PROSPERO__
+    {   /* (PS5: backtrace() above walks this handler's own frames, and a fault is often inside a system library the
+           program called, a memcpy say: the registers, and the words of the faulting stack that point into the program,
+           name who called it. The first two faults only: a fault that comes again says the same) */
+        static int said;
+        uintptr_t hos_ps5_exe_base(void);
+        if (__atomic_fetch_add(&said, 1, __ATOMIC_RELAXED) < 2) {
+            const CONTEXT *x = info->ContextRecord;
+            const uint64_t lo = hos_ps5_exe_base(), hi = lo + 0x21900000ull;   /* (the program's code: 0x218f2115 bytes) */
+            char hb[1024];
+            int n = 0;
+            hb[0] = 0;
+            if (x->Rsp && !(x->Rsp & 7))
+                for (int i = 0; i < 192 && n < (int)sizeof hb - 16; i++) {
+                    const uint64_t w = ((const uint64_t *)x->Rsp)[i];
+                    if (w >= lo && w < hi) n += snprintf(hb + n, sizeof hb - n, " %#llx", (unsigned long long)(w - lo));
+                }
+            hos_log("CRASH: registers: rip %#llx rsp %#llx rdi %#llx rsi %#llx rdx %#llx rcx %#llx rax %#llx r8 %#llx r9 %#llx; "
+                    "the program's addresses on the stack (eboot+):%s", (unsigned long long)x->Rip, (unsigned long long)x->Rsp,
+                    (unsigned long long)x->Rdi, (unsigned long long)x->Rsi, (unsigned long long)x->Rdx,
+                    (unsigned long long)x->Rcx, (unsigned long long)x->Rax, (unsigned long long)x->R8,
+                    (unsigned long long)x->R9, hb);
+        }
     }
 #endif
     Ctx *c = hos_ctx();

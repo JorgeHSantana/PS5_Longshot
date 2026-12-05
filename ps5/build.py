@@ -214,7 +214,7 @@ def jobs_for(gen_dir):
     vfl = COMMON + [MKDIR, "-I" + POSIX, "-D_GNU_SOURCE", "-include", os.path.join(PS5, "win32_ps5.h"),
                     "-include", "algorithm", "-include", "cstdio", "-include", "cstdlib", "-include", "cstring",
                     "-include", "functional", "-include", "string", "-include", "vector",
-                    "-std=c++20", "-O2", "-DNDEBUG", "-fexceptions", "-fcxx-exceptions", "-DVK_NO_PROTOTYPES",
+                    "-std=c++20", "-O3", "-DNDEBUG", "-fexceptions", "-fcxx-exceptions", "-DVK_NO_PROTOTYPES",
                     "-DMKWVK_BUILDING", "-DLONGSHOT_RELEASE", "-DMKWVK_INCLUDES=2",
                     "-I" + os.path.join(VK, "compat"), "-I" + os.path.join(ROOT, "gpu", "compat"), "-I" + os.path.join(VK, "eden"),
                     "-I" + os.path.join(ROOT, "gpu", "third_party", "suyu"),
@@ -298,7 +298,8 @@ def compile_one(job):
     r = subprocess.run(cc_wrapper(cxx) + flags + ["-c", src, "-o", obj], capture_output=True, text=True,
                        env=dict(os.environ, PS5_PAYLOAD_SDK=SDK, PS5_CLANG=os.environ.get("PS5_CLANG") or shutil.which("clang")))
     if r.returncode:
-        return src, (r.stdout + r.stderr)[-4000:], time.time() - t
+        # (a compiler the system killed, for want of memory, says nothing: without the exit code the empty text read as success)
+        return src, (r.stdout + r.stderr)[-4000:] or "the compiler ended with %d and no message" % r.returncode, time.time() - t
     with open(stamp, "w") as f:
         f.write(key)
     return src, None, time.time() - t

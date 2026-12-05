@@ -69,15 +69,17 @@ def main():
 
     # ---- libraries ----
     vulkan, sdk = os.path.abspath(b.VULKAN), os.path.abspath(b.SDK)
-    # (the CRT and the stubs that name AGC's imports, as ps5/tools/link.sh makes them)
+    # (the CRT and the stubs that name AGC's imports and the microphone's libSceAudioIn's, as ps5/tools/link.sh makes them)
     cc = lambda *args: subprocess.run(["sh", os.path.join(vulkan, "tooling", "prospero-clang18")] + list(args), check=True,
                                       env=dict(os.environ, PS5_PAYLOAD_SDK=sdk, PS5_CLANG=os.environ.get("PS5_CLANG") or shutil.which("clang")))
     cc("-std=c++20", "-O2", "-fno-exceptions", "-fno-rtti", "-c", os.path.join(vulkan, "tooling", "native", "app_crt.cpp"),
        "-o", os.path.join(kit, "obj", "app_crt.o"))
     os.makedirs(os.path.join(kit, "lib", "stubs"))
-    for lib, src in (("libSceAgc", "agc_canary_link_stub.c"), ("libSceAgcDriver", "agc_driver_canary_link_stub.c")):
+    for lib, src in (("libSceAgc", os.path.join(vulkan, "vendor", "ps5", "sdk", "stubs", "agc_canary_link_stub.c")),
+                     ("libSceAgcDriver", os.path.join(vulkan, "vendor", "ps5", "sdk", "stubs", "agc_driver_canary_link_stub.c")),
+                     ("libSceAudioIn", os.path.join(ROOT, "ps5", "stubs", "audio_in_link_stub.c"))):
         o = os.path.join(kit, "lib", "stubs", lib + "_stub.o")
-        cc("-std=c11", "-O2", "-fPIC", "-c", os.path.join(vulkan, "vendor", "ps5", "sdk", "stubs", src), "-o", o)
+        cc("-std=c11", "-O2", "-fPIC", "-c", src, "-o", o)
         subprocess.run([os.path.join(sdk, "bin", "prospero-lld"), "--shared", "-soname", lib + ".prx", "-o",
                         os.path.join(kit, "lib", "stubs", lib + ".so"), o], check=True)
         os.remove(o)
@@ -139,7 +141,7 @@ printf '%s\0' "${radv_link_inputs[@]}"
     exported = set()
     libs = sorted(f for f in os.listdir(os.path.join(sdk, "target", "lib")) if f.endswith(".so"))
     for lib in [os.path.join(sdk, "target", "lib", f) for f in libs if f not in ("libkernel_sys.so", "libScePosixForWebKit.so")] + \
-            [os.path.join(kit, "lib", "stubs", n) for n in ("libSceAgc.so", "libSceAgcDriver.so")]:
+            [os.path.join(kit, "lib", "stubs", n) for n in ("libSceAgc.so", "libSceAgcDriver.so", "libSceAudioIn.so")]:
         out = subprocess.run([os.path.join(sdk, "bin", "llvm-nm"), "-D", "--defined-only", lib], capture_output=True, text=True).stdout
         exported.update(l.split()[-1] for l in out.splitlines() if l.strip())
     with open(os.path.join(kit, "link", "exported.txt"), "w") as f:
@@ -158,7 +160,9 @@ printf '%s\0' "${radv_link_inputs[@]}"
         return arg
 
     # ---- what the translation reads of the repository (dev lift --repo: host/ and game/), and the lists' sources ----
-    for rel in tracked("host", "game", "builder/rt", "assets/longshot.png", "assets/pipeline_states", "LICENSE"):
+    # (and what the button prompts are drawn from: shader_lists.py)
+    for rel in tracked("host", "game", "builder/rt", "assets/longshot.png", "assets/pipeline_states", "assets/prompt_faces",
+                       "third_party/kenney_input", "third_party/kenney_input_keyboard", "LICENSE"):
         if "/tests/" in rel:
             continue
         copy(os.path.join(ROOT, rel), os.path.join(kit, "src", rel))
@@ -168,7 +172,8 @@ printf '%s\0' "${radv_link_inputs[@]}"
     for d in (os.path.join("gpu", "vk"), "third_party"):
         os.makedirs(os.path.join(kit, "src", d), exist_ok=True)
         with open(os.path.join(kit, "src", d, "README.md"), "w") as f:
-            f.write("Empty in the PS5 kit: the console's renderer is compiled already (obj/), and the translation reads host/ and game/.\n")
+            f.write("In the PS5 kit this folder has only what the player's build reads (third_party: the fonts the button prompts are "
+                    "drawn from): the console's renderer is compiled already (obj/), and the translation reads host/ and game/.\n")
 
     # ---- the title folder's own files ----
     for n in os.listdir(os.path.join(ROOT, "ps5", "sce_sys")):

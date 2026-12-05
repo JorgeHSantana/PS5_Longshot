@@ -1,6 +1,7 @@
 //! `longshot-builder dev console-lists (--index <folder> | --romfs <folder>) --repo <dir> --out <folder>
-//! [--leave-out <name>,...] [--jobs N]`: the two shader lists a console title folder carries, so its first start can
-//! build the game's pipelines before play (ps5/builder/shader_lists.py), with no game folder built around them.
+//! [--leave-out <name>,...] [--prompts-work <folder>] [--jobs N]`: the two shader lists a console title folder carries,
+//! so its first start can build the game's pipelines before play (ps5/builder/shader_lists.py), and the button prompts,
+//! with no game folder built around them.
 //!
 //! - `longshot_shaders.bin`: the census of the game's shader programs (build-assets' `census`), read from the romfs
 //!   index `longshot-builder index` wrote into `--index` (a .nup), or from an unpacked `--romfs` folder. It holds
@@ -8,16 +9,22 @@
 //! - `longshot_pipeline_states_shipped.bin`: `--repo`'s `assets/pipeline_states` merged (no game code), less the
 //!   sources whose file name starts with one of `--leave-out`'s (the console leaves out lists converted from
 //!   another emulator's records, never drawn by Longshot itself); version 1 lists are converted as a release's are.
+//! - `prompts/`, with `--prompts-work` (the folder its cache is kept in): the controllers' icons the game shows in
+//!   place of the Switch's (build-assets' `prompts`, as a PC game folder's; host/prompts.c reads them beside the
+//!   title's program), drawn from `--repo`'s `third_party/kenney_input*` and `assets/prompt_faces` into the game's
+//!   own font and textures. They hold game content: made on the player's PC, like the census.
 
+use build_assets::cache::Cache;
 use build_assets::romfs::{Folder, Romfs};
-use build_assets::{census, pipelines};
+use build_assets::{census, pipelines, prompts};
+use build_core::report::{Format, Reporter};
 use build_core::{Error, Result};
 use game_files::romfs::{INDEX_FILE, Index};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: longshot-builder dev console-lists (--index <folder> | --romfs <folder>) --repo <dir> \
-                     --out <folder> [--leave-out <name>,...] [--jobs N]";
+                     --out <folder> [--leave-out <name>,...] [--prompts-work <folder>] [--jobs N]";
 
 /// The romfs of a .nup, by its index (as build-driver's assets read it).
 struct Indexed {
@@ -50,12 +57,13 @@ struct Args {
     repo: PathBuf,
     out: PathBuf,
     leave_out: Vec<String>,
+    prompts_work: Option<PathBuf>,
     jobs: usize,
 }
 
 fn parse(args: &[String]) -> std::result::Result<Args, String> {
     let (mut index, mut romfs, mut repo, mut out) = (None, None, None, None);
-    let (mut leave_out, mut jobs) = (Vec::new(), 1usize);
+    let (mut leave_out, mut prompts_work, mut jobs) = (Vec::new(), None, 1usize);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let v = it.next().ok_or_else(|| format!("{a} needs a value"))?;
@@ -65,6 +73,7 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
             "--repo" => repo = Some(PathBuf::from(v)),
             "--out" => out = Some(PathBuf::from(v)),
             "--leave-out" => leave_out = v.split(',').filter(|s| !s.is_empty()).map(str::to_owned).collect(),
+            "--prompts-work" => prompts_work = Some(PathBuf::from(v)),
             "--jobs" => jobs = v.parse().map_err(|_| format!("--jobs: not a number: {v}"))?,
             other => return Err(format!("unknown argument {other:?}")),
         }
@@ -73,7 +82,7 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
         return Err("one of --index and --romfs is needed".into());
     }
     match (repo, out) {
-        (Some(repo), Some(out)) => Ok(Args { index, romfs, repo, out, leave_out, jobs: jobs.max(1) }),
+        (Some(repo), Some(out)) => Ok(Args { index, romfs, repo, out, leave_out, prompts_work, jobs: jobs.max(1) }),
         _ => Err("--repo and --out are each needed".into()),
     }
 }
@@ -126,14 +135,24 @@ fn lists(a: &Args) -> Result<String> {
         let (data, _) = pipelines::pack(recs);
         write(&a.out.join(pipelines::SHIPPED), &data)?;
     }
-    Ok(format!(
+    let mut line = format!(
         "shader lists: {} ({} MB, {} programs), {} ({n} pipelines; {} left out)",
         census::FILE,
         seed.len() >> 20,
         found.programs.len(),
         pipelines::SHIPPED,
         left + lost
-    ))
+    );
+    if let Some(work) = &a.prompts_work {
+        // (every face, as a PC game folder has them: the menu's Button prompts row chooses, Auto is the console's own)
+        let sources = prompts::Sources::in_checkout(&a.repo);
+        let options = prompts::Options { jobs: a.jobs, ..Default::default() };
+        let report = Reporter::stdout(Format::Text);
+        let made =
+            prompts::make(romfs.as_ref(), &sources, &a.out.join("prompts"), &Cache::open(work), &options, &report)?;
+        line = format!("{line}\nbutton prompts: prompts/ ({} files made, {} kept)", made.made.len(), made.kept.len());
+    }
+    Ok(line)
 }
 
 /// Runs the command on its arguments (after `console-lists`).
@@ -154,5 +173,30 @@ pub fn run(args: &[String]) -> ExitCode {
             crate::output::error(format_args!("longshot-builder dev console-lists: {e}"));
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(line: &str) -> Vec<String> {
+        line.split(' ').map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn the_prompts_are_made_only_when_their_work_folder_is_given() {
+        let a = parse(&words("--index i --repo r --out o")).unwrap();
+        assert!(a.prompts_work.is_none());
+        let a = parse(&words("--romfs f --repo r --out o --prompts-work w --jobs 3")).unwrap();
+        assert_eq!(a.prompts_work.as_deref(), Some(Path::new("w")));
+        assert_eq!(a.jobs, 3);
+    }
+
+    #[test]
+    fn one_source_of_the_romfs_is_asked_for() {
+        assert!(parse(&words("--repo r --out o")).is_err());
+        assert!(parse(&words("--index i --romfs f --repo r --out o")).is_err());
+        assert!(parse(&words("--index i --out o")).is_err());
     }
 }

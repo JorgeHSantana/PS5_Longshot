@@ -41,11 +41,12 @@ Upstream replaced its Python lifter (`nx2/`) with `longshot-builder` (Rust), whi
 
 | Step | Before | Now |
 |---|---|---|
-| Reading the game | `nx2/nup.py` (Python, with the `zbic` helper library) | `longshot-builder image` |
+| Reading the game | `nx2/nup.py` (Python, with the `zbic` helper library) | `longshot-builder dev image` |
 | Translating | `nx2/lift.py` to C, with the `a64emit` helper library | `longshot-builder dev lift --memory-base 0x1000000000 --dirty-pages 16777216` to IR |
 | Compiling | 30-odd chunks of C, the giants cut by `nx2/split_giants.py` | the lift's ~500 units of IR as they are (the lifter cuts them by cost) |
 | Linking | the kit's objects | the same, and `lib/liblongshot_rs.a`: the game's Rust, with Rust's standard library built for emulated thread-local storage |
 | Shader lists | `nx2/shader_census.py`, `nx2/pipeline_states.py` | `longshot-builder dev console-lists` (a command added here) |
+| Button prompts | none: the Switch's icons | the same command with `--prompts-work`: `prompts/` in the title folder, the controllers' icons drawn into the game's own font and textures (the DualSense's by default) |
 
 The kit's objects are compiled with no game, so with no lift: against a copy of the lift's runtime and of the
 `a64_config.h` those options make it write (`ps5/build.py` `KIT_CONFIG`). `pipeline.py` stops a build whose lift wrote
@@ -68,7 +69,7 @@ Measured on Zelda's real game (`.nup`), the PSS of the builder and every process
 
 | | v0.1.4 (Automatic) | now, Automatic | now, within 3 GB | now, within 2 GB |
 |---|---|---|---|---|
-| Translating it to C | 11.7 GB (7 workers; 5.05 GB with one) | 6.4 GB (9 workers, as the free memory allowed), 4 min | 1.83 GB, 9.5 min (one process) | 1.82 GB (one process) |
+| Translating the game's code | 11.7 GB (7 workers; 5.05 GB with one) | 6.4 GB (9 workers, as the free memory allowed), 4 min | 1.83 GB, 9.5 min (one process) | 1.82 GB (one process) |
 | Compiling for the console | 16.5 GB, then a compiler killed for want of memory | 16.7 GB of the ~19 GB free, 16 min, none killed | 2.43 GB, 69 min (2 at once, parts of ~1.3 GB) | 1.94 GB, 121 min (1 at once, parts of ~0.9 GB) |
 | Linking, making the title folder (~1 minute) | 2.1-2.3 GB, then 3.0 GB for ~30 s | the same | the same | the same |
 | Listing the game's shaders | 1.1-1.3 GB | the same | the same | the same |

@@ -63,6 +63,7 @@ const char *hos_version(void);   /* (host/version.c: the one file builder/crates
 #include <sys/stat.h>   /* (hand_over: the builder a regular file) */
 #endif
 #include "hos_atomic_file.h"   /* (the files the saves' move copies, saves-moved.txt and the stand-ins' clean-up: whole or not at all) */
+#include "log_gate.h"   /* (the game always writes its own longshot_log.txt, and copies its lines to the stderr it was given) */
 /* (linux) the separator of the paths the executable's folder is joined with */
 #ifdef _WIN32
 #define SEP 92
@@ -706,6 +707,10 @@ static void load_longshot_env(void) {
     if (other && *other) {
         f = fopen(other, "r");
     } else {
+#ifdef __PROSPERO__   /* (the title folder, by its fixed name: this runs before main too, load_longshot_env_early) */
+        snprintf(path, sizeof path, "/app0/longshot_env.txt");
+        f = fopen(path, "r");
+#else
         if (longshot_profile_path(getenv(LONGSHOT_PROFILE), SEP, "longshot_env.txt", path, sizeof path)) {
             f = fopen(path, "r");
             if (!f && errno != ENOENT) return;
@@ -717,6 +722,7 @@ static void load_longshot_env(void) {
             snprintf(path + n, sizeof path - n, "%s", hos_organized_build() ? "config/longshot_env.txt" : "longshot_env.txt");
             f = fopen(path, "r");
         }
+#endif
     }
     if (!f) return;
     /* The environment the game was started with wins over the file: a switch set for one launch (HOS_FULLSCREEN=0 in a
@@ -1030,6 +1036,7 @@ static int game_main(int argc, char **argv) {
     }
 #endif
     void hos_crash_record_prepare(const char *log_path);
+    void hos_crash_record_recover_previous(void);
     int hos_log_redact_file(const char *path, const char *run_id);   /* (host/log_redact.h) */
     {   // (started from its icon the game has nowhere to log to: longshot_log.txt in the game folder's logs/ (game/game_layout.c), for players to send in)
 #ifdef _WIN32
@@ -1062,12 +1069,15 @@ static int game_main(int argc, char **argv) {
         (void)err_kind, (void)prepare_only;
         if (0) {
 #else
-        if (err_kind == FILE_TYPE_UNKNOWN
-#ifndef _WIN32
-            || (!prepare_only && err_kind == FILE_TYPE_PIPE &&
-                (getenv("SteamGameId") || getenv("SteamAppId")) && !isatty(STDIN_FILENO))
-#endif
-            ) {
+        /* (Steam's Gaming mode hands a non-Steam game its own log pipe on stderr, drained into Steam's console-linux.txt, a sink
+           the player cannot see: a Gaming-mode crash report came with no game log (#1259). The game's own log is the answer
+           for that pipe as for every other stderr, below) */
+        /* (the game always writes its own log, over whatever stderr it was given: longshot-builder's JSON relay, the launcher's
+           shortcut file, Steam's pipe, a terminal, a file or pipe a player chose. That stderr is not lost: hos_relaunch_keep_env
+           made a copy of it before this, and every log line goes to it as well (hos_log_tee_set below), so a terminal, the
+           launcher's start-up screen and its launch log read what they always read. Only a --prepare-shaders run, whose pipe the
+           builder reads, writes no log: the rule is host/log_gate.h's) */
+        if (hos_log_gate(err_kind, prepare_only)) {
 #endif
             char path[HOS_PATH_CAP + 32];
             DWORD n = hos_game_path_a(path, HOS_PATH_CAP);
@@ -1079,7 +1089,7 @@ static int game_main(int argc, char **argv) {
                 if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) path[n + log_len] = path[n - 1], n += (DWORD)log_len + 1;
             }
             memcpy(path + n, "longshot_log.txt", 17);
-            hos_crash_record_prepare(path);   /* recovery before rotation; keep this run's actual destination */
+            hos_crash_record_recover_previous();   /* recovery must read the previous log before rotation */
             /* (the four runs before stay as longshot_log.1.txt (the last) to .4.txt: a player who started the game again after a
                crash sent in the new run's log, and the crash was gone) */
             char from[HOS_PATH_CAP + 32], to[HOS_PATH_CAP + 32];
@@ -1098,10 +1108,20 @@ static int game_main(int argc, char **argv) {
             /* (opened first: freopen closes stderr when it cannot open the file, and the next file opened would take its
                descriptor. A log that cannot be written leaves the stderr the game was started with) */
             FILE *log = fopen(path, "w");
+            int redirected = 0;
             if (log) {
                 fclose(log);
-                if (freopen(path, "w", stderr)) setvbuf(stderr, NULL, _IONBF, 0);
+                if (freopen(path, "w", stderr)) {
+                    setvbuf(stderr, NULL, _IONBF, 0);
+                    redirected = 1;
+                    if (hos_log_tee_wanted(err_kind)) {
+                        void hos_log_tee_set(intptr_t h);
+                        intptr_t hos_relaunch_start_stderr(void);   /* (host/hos_relaunch.c: the copy made before the log took stderr's place) */
+                        hos_log_tee_set(hos_relaunch_start_stderr());
+                    }
+                }
             }
+            hos_crash_record_prepare(redirected ? path : NULL);
         } else hos_crash_record_prepare(NULL);   /* an externally supplied stderr, not the game's log */
     }
     hos_log("longshot %s", LONGSHOT_VERSION);   /* (the log's first line: which build a report comes from) */
@@ -1552,6 +1572,8 @@ int main(int argc, char **argv) {
     void hos_ps5_cpu_topology(void);
     hos_ps5_cpu_topology();
     hos_ps5_timing_probe();   /* (HOS_PS5_TIMING=1) */
+    void hos_ps5_clock_env(void);
+    hos_ps5_clock_env();   /* (HOS_PS5_FAST_CLOCK=0: clock_gettime from the kernel) */
     void hos_ps5_sample_start(void);
     hos_ps5_sample_start();   /* (HOS_PS5_SAMPLE=<start>,<seconds>) */
     void hos_ps5_cpu_meter(void);
@@ -1582,4 +1604,13 @@ int main(int argc, char **argv) {
     WaitForSingleObject(t, INFINITE);
     return 0;
 }
+#endif
+
+#ifdef __PROSPERO__
+/* (PS5) the renderer is linked into the title, not a DLL loaded later: its file-scope switches (RX_VK_IMAGE_BLOCK_MB,
+   RX_VK_STREAM_MB, the profiling ones) read the environment when the C++ objects are made, before main. Read here, ahead
+   of them (priority 101: before every constructor without one), longshot_env.txt sets those too; main reads it again,
+   which changes nothing. RX_VK_IMAGE_BLOCK_MB=16 left the pool at 32 MB blocks before this.
+   (At the file's end: tests/test_menu_restart.py reads the order of main's calls in this text) */
+__attribute__((constructor(101))) static void load_longshot_env_early(void) { load_longshot_env(); }
 #endif

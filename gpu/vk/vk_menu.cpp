@@ -4591,19 +4591,25 @@ static const threaded::Choice& threaded_choice() {
                              getenv("RX_VK_BENCH") ? "RX_VK_BENCH" : nullptr;
         threaded::Choice c = threaded::choose(opts.threaded_rendering, cores, unsafe != nullptr);
 #ifdef __PROSPERO__
-        // (PS5, the port's #44 on this tree's two halves: Auto is Off, and On is the player's choice and the recorder thread
-        // alone. The render thread is never the row's there: the buffer pools have no mirrors, so a replay behind the game
-        // reads memory the game has moved on from, and with it a base PS5 hung. The recorder thread took ~3 ms of the
-        // replay's ~23 a frame in Kokiri Forest on the Pro for ~0.7 of a core, the same frame rate there)
-        if (threaded::auto_picked(c) || c.why == threaded::Why::AutoFewCores) {
-            c = threaded::Choice{false, false, threaded::Why::AutoUnsafe};
-            unsafe = "the console: On is the recorder thread alone, still being tested";
-        }
-        if (c.why == threaded::Why::On) {
-            c.render_thread = false;
-            logf("vk: Threaded rendering: On (the recorder thread; the console has no render thread)");
+        // (PS5, the port's #44 split by the console's kind. The render thread reads the buffer pools from behind the game, which
+        // have no mirrors there: a base PS5 hung doing it. A PS5 Pro keeps those reads right, and it is the console the thread a
+        // frame ahead was measured on: Kokiri Forest, uncapped, 39.8 fps without it and 45.9 with it (the replay 19.7 and 21.4 ms
+        // a frame; the GPU 8.9 ms, the frame waits on the CPU either way), 200 s both, no fault. So on the Pro, Auto and On start
+        // the render thread and the recorder thread; on a base PS5 (or one whose model did not read) they are the recorder thread
+        // alone, #44's measurement there (30.0 and 30.8 fps without, 32.9 and 32.9 with). A run Auto holds unsafe (RX_VK_CAPTURE=0,
+        // RX_VK_LOW_SPEC, a dump, a benchmark) keeps the render thread off on both: there is no capture behind the replay)
+        const int pro = host->console_pro ? host->console_pro() : -1;
+        const char* kind = pro == 1 ? "a PS5 Pro" : pro == 0 ? "a base PS5" : "its model unknown";
+        // (the row's answer alone: the engine switch is read over it by its own reader, render_thread_mode)
+        if (c.why == threaded::Why::Off) {
+            logf("vk: Threaded rendering: Off (the console: %s)", kind);
             return c;
         }
+        const bool both = pro == 1 && unsafe == nullptr;
+        c = threaded::Choice{both, true, c.why == threaded::Why::On ? threaded::Why::On : threaded::Why::AutoRecorderOnly};
+        logf("vk: Threaded rendering: %s (the console: %s%s)", both ? "On (the render thread and the recorder thread)" :
+             "the recorder thread only", kind, both ? "" : unsafe ? ", the render thread unsafe here" : ", no render thread");
+        return c;
 #endif
         if (threaded::auto_picked(c) && !pools_mirrored()) {
             c = threaded::without_mirrors(c, cores);
@@ -6017,7 +6023,13 @@ void menu_rumble_tick() {
     if (was >= 0 && opts.rumble != was && menu_is_open() && host && host->rumble_test) host->rumble_test();
     was = opts.rumble;
 }
+// (Dear ImGui's frame, from its NewFrame to its draw data in the command buffer, is one thread's at a time: menu_record is the
+// presenting thread's (frame generation's display thread when frames are made) and menu_record_image, with RX_VK_SHOT_MENU,
+// the replay thread's. Together they wrote one vertex buffer: on a PS5 Pro a test run with the menu open stopped in
+// ImGui_ImplVulkan_RenderDrawData's copy, a write past the buffer's mapping, at the 4th and the 11th change of a row)
+static std::mutex ui_record_mu;
 void menu_record(VkCommandBuffer cmd, uint32_t index, uint32_t w, uint32_t h, int colour_vision) {
+    std::lock_guard ui_lk(ui_record_mu);
     const bool start = startup_on.load(std::memory_order_acquire);
     const bool fps = opts.show_fps && !start;   // (no game frames yet: not "0 FPS" over the start-up screen)
     const bool open = open_now.load(std::memory_order_relaxed);
@@ -6051,6 +6063,7 @@ void menu_record(VkCommandBuffer cmd, uint32_t index, uint32_t w, uint32_t h, in
 }
 
 void menu_record_image(VkCommandBuffer cmd, VkImage image, VkImageView view, uint32_t w, uint32_t h) {
+    std::lock_guard ui_lk(ui_record_mu);
     const bool open = open_now.load(std::memory_order_relaxed);
     const bool fps = opts.show_fps && !startup_on.load(std::memory_order_acquire);
     if (!open && !fps) return;
