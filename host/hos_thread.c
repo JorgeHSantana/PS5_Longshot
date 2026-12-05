@@ -188,6 +188,9 @@ int hos_cores(void) {
         int def_cores = 6;
 #if defined(_WIN32) && !defined(__EMSCRIPTEN__)
         if (GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) >= 8) def_cores = 8;
+#elif defined(__PROSPERO__)
+        /* (PS5: six, as before. The console's eight cores also run the render thread, the driver's and the system's; eight
+           for the game was not measured there. HOS_CORES=8 asks for it) */
 #elif defined(_SC_NPROCESSORS_ONLN)
         if (sysconf(_SC_NPROCESSORS_ONLN) >= 8) def_cores = 8;
 #endif

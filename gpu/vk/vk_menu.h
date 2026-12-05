@@ -204,6 +204,7 @@ void menu_auto_tune(double gpu_ms, double draws, double fps);   // (the replay's
 /// (longshot) The V-Sync row as this run applies it: RX_VK_FIFO=1 is On and RX_VK_IMMEDIATE=1 Off, whatever the row says
 /// (for the run only: the row keeps the player's choice). 0 Auto, 1 On, 2 Off
 int menu_vsync();
+int menu_fps_cap();   // (the frame rate cap in effect, 0 uncapped: the present pacer's, vk_replay.cpp pace_cap_period)
 /// The persisted colour correction mode, shared between menu edits and presentation.
 void menu_colour_vision_changed(int mode);
 int menu_colour_vision_mode();

@@ -7746,7 +7746,12 @@ int64_t pace_cap_period() {
 void pace_present(int64_t game_at, int64_t game_wait, int64_t period) {
     static const char* env_text = getenv("RX_VK_PRESENT_PACE");
     static const int env = !(env_text && env_value_off(env_text));
-    const bool on = period && settings_now().frame_pacing && (host && host->ab_value ? host->ab_value("RX_VK_PRESENT_PACE", env) : env);
+#ifdef __PROSPERO__
+    static const bool row = env_text != nullptr;   // (the console: not measured there, so only where RX_VK_PRESENT_PACE asks)
+#else
+    static const bool row = true;                  // (this tree has no Frame pacing row: as the row's default)
+#endif
+    const bool on = period && row && (host && host->ab_value ? host->ab_value("RX_VK_PRESENT_PACE", env) : env);
     const int64_t now = pace_clock();
     if (game_at && game_at <= now) pace.lag_n++, pace.lag_ns += now - game_at;
     const int64_t at = present_pace::due(pace.line, now, game_at, game_wait, on ? period : 0);

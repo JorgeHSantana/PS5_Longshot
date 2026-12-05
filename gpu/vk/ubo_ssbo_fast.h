@@ -64,7 +64,11 @@ struct ReadSpanPoolView {
 };
 
 // Trivial POD (no ctor/dtor) so a namespace-scope thread_local in vk_draw.cpp needs no TLS init guard.
+#ifdef __PROSPERO__   // (a thread-local variable aligns to 32 bytes at most there)
+struct alignas(32) ReadSpanTable {
+#else
 struct alignas(64) ReadSpanTable {
+#endif
     static constexpr size_t kBuckets = 64;
     static constexpr size_t kBucketMask = kBuckets - 1;
 
@@ -86,7 +90,7 @@ struct alignas(64) ReadSpanTable {
         const ReadSpan& s0 = b.ways[0];
         if (span_matches(s0, addr, size, stamp)) {
             if (count_heat && s0.heat_ptr) {
-                std::atomic_ref<uint64_t>(*s0.heat_ptr).fetch_add(read_span_heat_of(size), std::memory_order_relaxed);
+                __atomic_fetch_add(s0.heat_ptr, read_span_heat_of(size), __ATOMIC_RELAXED);   // (the console's libc++ has no atomic_ref<integer>::fetch_add)
             }
             out = {s0.buf, addr - s0.pool_base, size, 0};
             return true;
@@ -97,7 +101,7 @@ struct alignas(64) ReadSpanTable {
             b.ways[1] = b.ways[0];
             b.ways[0] = hit;
             if (count_heat && hit.heat_ptr) {
-                std::atomic_ref<uint64_t>(*hit.heat_ptr).fetch_add(read_span_heat_of(size), std::memory_order_relaxed);
+                __atomic_fetch_add(hit.heat_ptr, read_span_heat_of(size), __ATOMIC_RELAXED);
             }
             out = {hit.buf, addr - hit.pool_base, size, 0};
             return true;
